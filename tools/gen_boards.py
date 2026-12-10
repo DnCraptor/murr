@@ -325,11 +325,15 @@ def header(b, bases):
         out.append(("FRANK_PSRAM_BYTES", f"({size_bytes(ps.get('bytes', '8M')) // (1 << 20)} * 1024 * 1024)"))
     for m, v in out:
         L.append(f"#define {m} {v}")
-    L += ["", "// PIO instance per driver, and the GPIO base each instance needs"]
+    # guarded: a firmware may move a driver to another PIO (pico-speccy: HDMI to
+    # pio2 on M1, where its PIO SPI PSRAM fills pio0; PIO-USB takes a whole PIO on
+    # Z0). A moved driver's pins above GPIO31 need that instance's GPIO base too.
+    L += ["", "// PIO instance per driver, and the GPIO base each instance needs",
+          "// (-DFRANK_PIO_<driver>=n and -DFRANK_PIO<n>_GPIO_BASE=16 override them)"]
     for func, inst in b.get("pio", {}).items():
-        L.append(f"#define {macro(['pio', func])} {inst}")
+        dflt(macro(['pio', func]), inst)
     for inst, base in sorted(bases.items()):
-        L.append(f"#define FRANK_PIO{inst}_GPIO_BASE {base}")
+        dflt(f"FRANK_PIO{inst}_GPIO_BASE", base)
     L += ["", f"#endif // {g}", ""]
     return "\n".join(L)
 
