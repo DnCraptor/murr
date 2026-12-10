@@ -65,7 +65,10 @@ target_compile_definitions(frank_platform INTERFACE
 
 # ---- video: HDMI over HSTX or PIO, as the board needs (frank/video.h) ----
 add_library(frank_video INTERFACE)
-target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/frank_video.c)
+target_sources(frank_video INTERFACE
+    ${FRANK_SDK_DIR}/drivers/video/frank_video.c
+    ${FRANK_SDK_DIR}/drivers/video/frank_video_modes.c   # the catalogue of modes: pure C
+)
 target_include_directories(frank_video INTERFACE
     ${FRANK_SDK_DIR}/drivers/video/include
     ${FRANK_SDK_DIR}/drivers/video/hstx      # hstx_packet.h is shared by both

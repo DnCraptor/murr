@@ -4,7 +4,8 @@
  * 320x240 8-bit frame buffer in SRAM, shown 2x2 at 640x480@60 by core 1;
  * colour bars, a grey ramp and a box moving one pixel a frame (a frozen
  * capture shows at once), and a 1 kHz tone over HDMI audio.
- * ~C tone HZ~ changes the tone (0: silence), ~C stat~ prints the frame count.
+ * ~C tone HZ~ changes the tone (0: silence), ~C stat~ prints the frame count,
+ * ~C mode N~ switches to a mode of the catalogue (HSTX: 720x576@50, 800x600...).
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: MIT
@@ -100,12 +101,37 @@ static void cmd_stat(const char *a) {
 #endif
 }
 
+/* ~C mode N~: a mode of the catalogue (frank/video.h's FRANK_MODE_*), the
+ * same 320x240 picture in it (doubled at the top left, the border grey); no
+ * number: the list. On the back-ends without the catalogue only mode 0 works. */
+static void cmd_mode(const char *a) {
+    if (!a || !*a) {
+        for (int m = 0; m < FRANK_MODE_COUNT; m++) printf("  %d: %s\n", m, frank_mode_name(m));
+        printf("now: %s\n", frank_mode_name(frank_video_mode()));
+        return;
+    }
+    const int m = (int)strtol(a, NULL, 0);
+    if (!frank_video_select_mode(m)) {
+        printf("mode %d: not on this back-end at this clock\n", m);
+        return;
+    }
+    const frank_timing_t *t = frank_video_cur_timing();
+    printf("mode %s: %u x %u of %u x %u at %lu Hz, %lu.%03lu Hz\n", frank_mode_name(m), t->h_active, t->v_active,
+           frank_timing_h_total(t), frank_timing_v_total(t), (unsigned long)t->pixel_hz,
+           (unsigned long)frank_timing_refresh_mhz(t) / 1000, (unsigned long)frank_timing_refresh_mhz(t) % 1000);
+    if (m != FRANK_MODE_640x480_60) {
+        frank_window_t w = {0, 0, FRANK_VIDEO_W * 2, FRANK_VIDEO_H * 2, 0, 0, 2, 0, 0x0444};
+        frank_video_set_window(&w);
+    }
+}
+
 int main(void) {
     frank_init("video", FRANK_SDK_VERSION);
 #if VIDEO_TEST_AUDIO
     frank_console_add("tone", cmd_tone, "HZ: the HDMI test tone (0: silence)");
 #endif
     frank_console_add("stat", cmd_stat, "video back-end and frame count");
+    frank_console_add("mode", cmd_mode, "[N]: an output mode of the catalogue (no N: the list)");
 
     draw_background();
     frank_video_init();

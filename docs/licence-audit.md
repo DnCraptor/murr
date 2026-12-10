@@ -11,6 +11,12 @@ Those keep their licence files next to them.
 
 The table records where each driver came from.
 
+**Open (2026-12-10, video-v2 phase 0):** two headers still carry the upstream licence
+where the table says "own → MIT": `drivers/video/pio/hdmi_pio.c` (GPL-3.0-or-later) and
+`drivers/video/vga_pio/vga_pio.c` (GPL-2.0-or-later, after vga-nextgen). vga_pio is a
+rewrite of the Murmulator's driver by another author, so its header may be the right one;
+hdmi_pio is the author's own. The author decides; nothing was changed here.
+
 | Driver | Origin | Upstream licence | Header today | Verdict |
 |---|---|---|---|---|
 | HSTX HDMI `psx_video`, `hstx_packet` | pico_hdmi | public domain | — | MIT OK |

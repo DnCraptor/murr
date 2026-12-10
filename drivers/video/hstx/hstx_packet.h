@@ -38,7 +38,10 @@ void hstx_packet_init(hstx_packet_t *packet);
 void hstx_packet_set_acr(hstx_packet_t *packet, uint32_t n, uint32_t cts);
 void hstx_packet_set_audio_infoframe(hstx_packet_t *packet, uint32_t sample_rate, uint8_t channels,
                                      uint8_t bits_per_sample);
+/* aspect: 0 no data (as pico_hdmi sent it), 1 4:3, 2 16:9 (the picture aspect
+ * M, with R = "same as picture") */
 void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition);
+void hstx_packet_set_avi_infoframe_aspect(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition, uint8_t aspect);
 int hstx_packet_set_audio_samples(hstx_packet_t *packet, const audio_sample_t *samples, int num_samples,
                                   int frame_count);
 void hstx_packet_set_null(hstx_packet_t *packet);
@@ -49,8 +52,11 @@ void hstx_packet_set_null(hstx_packet_t *packet);
 
 void hstx_encode_data_island(hstx_data_island_t *out, const hstx_packet_t *packet, bool vsync, bool hsync);
 const uint32_t *hstx_get_null_data_island(bool vsync, bool hsync);
-// The mode's sync polarity (the TERC4 sync bits in lane 0); re-encode after a change
+// The mode's sync polarity (the TERC4 sync bits in lane 0); re-encode after a
+// change. Per axis (frank-sdk: a row of the catalogue carries both); the old
+// call sets both alike.
 void hstx_set_sync_positive(bool positive);
-extern bool hstx_sync_positive;
+void hstx_set_sync_polarity(bool hsync_positive, bool vsync_positive);
+extern bool hstx_sync_positive, hstx_vsync_positive;
 
 #endif // HSTX_PACKET_H

@@ -26,6 +26,7 @@ add_executable(frank_app
     ${CMAKE_CURRENT_LIST_DIR}/frank_host.c
     ${CMAKE_CURRENT_LIST_DIR}/ff_host.c
     ${CMAKE_CURRENT_LIST_DIR}/host_dir.c
+    ${FRANK_SDK_DIR}/drivers/video/frank_video_modes.c
     ${FRANK_SDK_DIR}/platform/console.c
     ${FRANK_SDK_DIR}/drivers/rtc/rtc.c)   # no I2C here: frank_rtc_init_board() finds none
 set_source_files_properties(${APP_SOURCES} PROPERTIES COMPILE_DEFINITIONS "main=frank_app_main")

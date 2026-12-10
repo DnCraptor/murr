@@ -7,13 +7,23 @@
  * The common mode is 640x480@60 from a 320x240 8-bit picture: each source
  * pixel is shown 2x2, through a 256-entry palette. It works on the HSTX
  * boards (M2, NA, NB, FZ: drivers/video/hstx, pico_hdmi's psx_video) and the
- * PIO boards (Z0, M1: drivers/video/pio, frank-quake2's hdmi_pio) alike, each
- * with sound (HDMI data islands) or without (DVI). An HSTX board can take the
- * PIO back-end too: cmake -DFRANK_HDMI_BACKEND=pio. HSTX boards also have
- * 16-bit lines and 800x600 through psx_video.h itself. Any HDMI board can
- * take murm (cmake -DFRANK_HDMI_BACKEND=murm, drivers/video/murm): plain DVI
- * over PIO for older DVI monitors, 320x240 only, no HDMI sound (no
+ * PIO boards (Z0, M1, DV: drivers/video/pio, frank-quake2's hdmi_pio) alike,
+ * each with sound (HDMI data islands) or without (DVI). An HSTX board can
+ * take the PIO back-end too: cmake -DFRANK_HDMI_BACKEND=pio. Any HDMI board
+ * can take murm (cmake -DFRANK_HDMI_BACKEND=murm, drivers/video/murm): plain
+ * DVI over PIO for older DVI monitors, 320x240 only, no HDMI sound (no
  * frank_hdmi_audio_*: frank_audio has no HDMI output then).
+ *
+ * Beyond the common mode (the second half of this header, for the PAL
+ * emulators: pico-amiga, pico-speccy): a catalogue of output modes (720x576@50,
+ * 800x600, the 540 MHz twins: frank_video_select_mode), a window of the source
+ * in the output with a border round it, lines in the firmware's own format
+ * with their own palette (frank_video_set_line_callback: 12-bit colour, a
+ * palette per line, 4-bit interlace pairs), a line counter to pace an
+ * emulation by (frank_video_lines) and the HDMI audio rate. On HSTX today; the
+ * other back-ends answer false to what they cannot do and keep the common
+ * mode. The existing calls are the same scan-out's simplest use: set_mode(320,
+ * 240) is select_mode(FRANK_MODE_640x480_60) with a 320x240 window doubled.
  *
  * The output is chosen per build, as the pins are shared (cmake
  * -DFRANK_VIDEO_OUT=hdmi|vga|composite; hdmi is the default): VGA through the
@@ -151,9 +161,9 @@ void __attribute__((noreturn)) frank_video_run(void (*idle)(void));
 /* Composite: PAL (625 lines) instead of NTSC (525, the default). Before the start. */
 void frank_video_set_composite_pal(bool pal);
 uint32_t frank_video_frame_count(void);
-const char *frank_video_backend(void);   /* "hstx", "pio", "vga" or "composite" */
+const char *frank_video_backend(void);   /* "hstx", "pio", "murm", "vga" or "composite" */
 
-/* ---- HDMI audio: 16-bit stereo at 44.1 kHz ---- */
+/* ---- HDMI audio: 16-bit stereo at 44.1 kHz (or frank_hdmi_audio_rate's) ---- */
 
 /* Queue frames (left in the low half, right in the high half). Returns how
  * many fitted; the ring holds FRANK_HDMI_AUDIO_RING frames (1024 = 23 ms). */
@@ -161,6 +171,151 @@ unsigned frank_hdmi_audio_write(const uint32_t *frames, unsigned n);
 unsigned frank_hdmi_audio_free(void);
 /* frames the HDMI output has taken so far (its real rate: 44100 a second) */
 uint32_t frank_hdmi_audio_consumed(void);
+/* 32000, 44100 (the default) or 48000: the rate the islands announce and the
+ * ring plays at, before start or at a mode change. HSTX only today: false
+ * where the back-end keeps 44.1 (hdmi_pio) or has no sound (murm, VGA). */
+bool frank_hdmi_audio_rate(uint32_t hz);
+
+/* ======================================================================
+ * The catalogue of modes, the window, lines in the firmware's own format.
+ * frank_video_modes.c is pure C (no SDK headers: the host tests build it);
+ * the rest is the back-end's, HSTX today.
+ * ====================================================================== */
+
+/* ---- modes ---- */
+typedef struct {
+    uint32_t pixel_hz;
+    uint16_t h_active, h_fp, h_sync, h_bp;   /* output pixels */
+    uint16_t v_active, v_fp, v_sync, v_bp;   /* lines: the total is the sum, never "the last line" */
+    uint8_t  hsync_neg, vsync_neg;           /* 1: the pulse is low (VESA 640x480, CEA); 0: high (VESA 800x600) */
+    uint8_t  hz;                             /* nominal refresh; 50: frank_video_fit_frame() may refit the lines */
+    uint8_t  vic;                            /* CEA VIC for the AVI InfoFrame; 0: none */
+} frank_timing_t;
+
+/* the back-ends a mode is asked for (frank_video_timing) */
+enum { FRANK_VB_HSTX, FRANK_VB_PIO_LUT, FRANK_VB_PIO, FRANK_VB_VGA_PIO, FRANK_VB_VGA_HSTX,
+       FRANK_VB_SOFTTV, FRANK_VB_TV, FRANK_VB_TFT };
+
+/* The SDK's own mode ids: append only, never renumber (a firmware maps its
+ * own saved byte onto them: pico-speccy's VM_*, pico-amiga's video_modes.h).
+ * What each shows of a 2x-doubled source: 640x480 shows 320x240, 720x576
+ * 360x288, 720x480 360x240; 800x600 frames 360x288 (720x576) in black. */
+enum {
+    FRANK_MODE_640x480_60,     /* every display takes it; set_mode(w, h)'s mode */
+    FRANK_MODE_640x480_50,     /* per machine: fit_frame() (Pentagon 48.83, 48K 50.08, 128K 50.02 Hz) */
+    FRANK_MODE_720x480_60,
+    FRANK_MODE_720x576_50,     /* per machine; CEA 576p (VIC 17) at 540 MHz */
+    FRANK_MODE_800x600_50,     /* pico-speccy's VM 11 (x2, framed) */
+    FRANK_MODE_800x600_60,     /* pico-amiga's VM 17: framed, 60 Hz */
+    FRANK_MODE_800x600_72,     /* frank-react's (HSTX at 252 / 504) */
+    FRANK_MODE_COUNT
+};
+#define FRANK_MODE_NONE (-1)
+
+/* The timing of mode m on back-end vb at clk_sys mhz (252, 378, 504, 540);
+ * false when that back-end cannot make it at that clock. HSTX: the pixel
+ * clock is clk_sys / 5, 10, 15 or 20 (clk_hstx = clk_sys / 1..4, five of
+ * its cycles a pixel); PIO HDMI: clk_sys / 10, 15, 20... (a divider of a
+ * whole or half number); VGA PIO: any divider of 2 or more (in 1/16 steps:
+ * a fractional one runs a little off the row's nominal pixel clock). */
+bool frank_video_timing(int m, int vb, unsigned mhz, frank_timing_t *t);
+/* A row of the firmware's own against the same rules: false where vb cannot
+ * make its pixel clock at mhz, or a field is out of range. */
+bool frank_timing_check(const frank_timing_t *t, int vb, unsigned mhz);
+/* A 50 Hz row's line count fitted to the emulated frame (period in ns, e.g.
+ * Pentagon 71680 T at 3.5 MHz = 20480000 ns): v_bp changes so that the
+ * display runs at the machine's rate, never fewer than 6 lines of back porch
+ * (pico-speccy's graphics_big_mode_fit). false (and t unchanged): a 60 Hz
+ * row, or frame_ns 0. */
+bool frank_timing_fit(frank_timing_t *t, uint32_t frame_ns);
+/* the line rate and refresh of a row, in Hz x 1000 */
+uint32_t frank_timing_line_mhz(const frank_timing_t *t);
+uint32_t frank_timing_refresh_mhz(const frank_timing_t *t);
+uint16_t frank_timing_h_total(const frank_timing_t *t);
+uint16_t frank_timing_v_total(const frank_timing_t *t);
+const char *frank_mode_name(int m);   /* "720x576@50" */
+
+/* A mode from the catalogue, at the running clk_sys: before start, or while
+ * running (a black frame in between; from any core). false: this back-end
+ * cannot make it here (nothing changes). The window is reset to the whole
+ * active area at x2 (frank_video_set_window after it). */
+bool frank_video_select_mode(int m);
+/* A row of the firmware's own, outside the catalogue (the same checks) */
+bool frank_video_set_timing(const frank_timing_t *t);
+int  frank_video_mode(void);                      /* FRANK_MODE_*, or FRANK_MODE_NONE for a firmware's row */
+const frank_timing_t *frank_video_cur_timing(void);
+/* The emulated frame period for the 50 Hz modes (above); 0: the table's own.
+ * Applied at the next select_mode / set_timing, and at once to a running
+ * 50 Hz mode. */
+void frank_video_fit_frame(uint32_t frame_ns);
+/* AVI InfoFrame: the picture aspect, 16:9 or 4:3 (the VIC follows the mode
+ * where it is CEA). Not called: no aspect is sent (as before). */
+void frank_video_set_aspect_16_9(bool wide);
+
+/* ---- the window: where the picture sits in the output ---- */
+typedef struct {
+    int16_t  x, y;        /* the picture's top left: output pixels, output lines */
+    int16_t  w, h;        /* the picture: output pixels, output lines (h = rows x yscale) */
+    int16_t  src_x;       /* the first source column shown, in output pixels (a line of
+                             xscale 2 starts at its pixel src_x / 2): a cut, e.g. a
+                             720-wide picture's middle 640 */
+    int16_t  src_y;       /* the first source row shown */
+    uint8_t  yscale;      /* output lines a source row covers: 1..4 */
+    uint8_t  pad;
+    uint16_t border;      /* RGB444 (0x0RGB) round the picture */
+} frank_window_t;
+void frank_video_set_window(const frank_window_t *w);   /* from the next frame */
+const frank_window_t *frank_video_cur_window(void);
+
+/* ---- lines ---- */
+/* Pixel formats of a line. The 12-bit ones every back-end that takes lines
+ * takes; the 24-bit ones (XRGB8888 pixels, PAL8 through an XRGB8888 palette)
+ * are for HSTX and the TFT, later. frank_video_formats() says which this
+ * back-end takes (bit n = FRANK_PX_n); 0: no line callback here. */
+enum { FRANK_PX_PAL8, FRANK_PX_PAL4, FRANK_PX_RGB444, FRANK_PX_RGB555,
+       FRANK_PX_XRGB8888, FRANK_PX_PAL8_XRGB };
+enum { FRANK_LINE_DIM = 1, FRANK_LINE_DIM2 = 2 };   /* the line's colours to 3/4, to 1/2 (scanlines) */
+uint32_t frank_video_formats(void);
+
+/* A line, as the callback fills it in (explicit widths: shared with
+ * -fno-short-enums code). RGB444 is 0x0RGB in a uint16_t; RGB555 is BGR555
+ * (R in bits 4:0, as the common mode's HSTX palette); PAL4 is two pixels a
+ * byte, the high nibble first. */
+typedef struct {
+    const void     *px;      /* in SRAM; NULL: the line in the border colour */
+    const void     *pal;     /* PAL8 / PAL4: this line's palette, uint16_t RGB444
+                                entries (256 / 16); NULL: the frame palette (set_palette) */
+    const void     *pal_odd; /* NULL, or the palette of the odd output columns (a CRT
+                                grille); not taken yet */
+    uint16_t w;              /* pixels in this line */
+    uint8_t  fmt;            /* FRANK_PX_* */
+    uint8_t  xscale;         /* output pixels a pixel covers: 2 (a lores line, doubled) or
+                                1 (a hires line: w pixels across w output pixels) */
+    uint8_t  flags;          /* FRANK_LINE_* */
+} frank_line_t;
+
+/* Source row `row` (src_y + the line's row), `sub` = which of its yscale
+ * output lines. In the line IRQ on the video core, one to two lines before
+ * the beam: it and all it points at must be in SRAM, and it must point at a
+ * finished row. frank_video_set_row_callback(fn) is the built-in one: fn(row)
+ * as PAL8 on the frame palette. false: this back-end takes no lines
+ * (frank_video_formats() == 0). Setting a line callback switches HSTX to
+ * 12-bit colour (0x0RGB nibbles straight into the TMDS lanes, at a 240/255
+ * peak); the common mode keeps its BGR555 palette. */
+typedef void (*frank_video_line_fn)(uint32_t row, uint32_t sub, frank_line_t *out);
+bool frank_video_set_line_callback(frank_video_line_fn fn);
+
+/* ---- timing for the firmware ---- */
+/* Output lines begun since the start, counted so that a multiple of
+ * frank_video_frame_lines() is the picture's first line (the window's row
+ * src_y): pico-amiga starts an emulated frame when the scan is 70 % into
+ * the picture (one frame buffer, never a cut). A 50 Hz mode paces by its
+ * frame; a 60 Hz one by the 20 ms of a PAL frame counted in lines (a moving
+ * cut, pico-speccy's V-Sync off). Back-ends without a line count (PIO,
+ * murm, VGA, composite) count frames x frame_lines. */
+uint32_t frank_video_lines(void);
+uint32_t frank_video_frame_lines(void);
+uint32_t frank_video_late_lines(void);   /* lines the IRQ served after their DMA had started */
 
 #ifdef __cplusplus
 }

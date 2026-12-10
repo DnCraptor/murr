@@ -129,6 +129,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: for ex in hello video diag; do rm -rf b-$ex && cmake -S host -B b-$ex -DAPP_DIR=$PWD/examples/$ex && cmake --build b-$ex || exit 1; done
+      # the pure-C parts of the SDK (the mode catalogue) against their tests
+      - run: rm -rf b-tests && cmake -S tests -B b-tests && cmake --build b-tests && ctest --test-dir b-tests --output-on-failure
   # two real firmware on this SDK, their main with frank-sdk swapped for this
   # one: an SDK change that breaks the firmware breaks the gate. Errors only:
   # the firmware's own warnings are not this repository's
