@@ -30,7 +30,7 @@ frank_firmware(myfw)                          # the platform, linker script, con
 
 | Option | Values | Default |
 |---|---|---|
-| `FRANK_BOARD` | M1 M2 NA NB SL SB FZ FN Z0 PC TW AF OL, or GA GB XT (run time); RP2040 bring-up: M1P1 M2P1 PCP1 Z0P1 | (required) |
+| `FRANK_BOARD` | M1 M2 NA NB SL SB FZ FN Z0 DV PC TW AF OL, or GA GB XT (run time); RP2040 bring-up: M1P1 M2P1 PCP1 Z0P1 | (required) |
 | `FRANK_ALLOW_UNSTABLE` | ON: build for a board marked `status: unstable` (TW) | OFF |
 | `FRANK_CONSOLE` | `usb` (CDC on the native port), `uart`, `none` | the board's |
 | `FRANK_RUNTIME_BOARD` | `ON`, `OFF` | `ON` for GA, GB, XT |

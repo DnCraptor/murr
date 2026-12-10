@@ -17,6 +17,7 @@ flash and check firmware on the bench.
 | `FZ` | FRANK Z0 | HDMI (HSTX) | TLV320 (I2S), PCM5122 DAC HAT, HDMI | PIO-USB |
 | `FN` | FRANK Nano | HDMI (HSTX) | HDMI | PIO-USB |
 | `Z0` | Waveshare RP2350-PiZero | HDMI (PIO) | PCM5122 DAC HAT, I2S module, PWM, HDMI | USB / PIO-USB (PS/2 when not PIO-USB), NES |
+| `DV` | Pimoroni Pico DV Demo Base + Pico Plus 2 (DVp2, pico-amiga's bench board) | HDMI (PIO) | I2S (PCM5100A), PWM, HDMI | USB, PS/2 |
 | `PC` | Olimex PICO-PC + Pico 2 | HDMI (HSTX), VGA | PWM, HDMI | USB, PS/2, NES |
 | `TW` | UKTailwind Pico Computer 3 — **unstable** (does not run 504 MHz; cmake refuses it unless `-DFRANK_ALLOW_UNSTABLE=ON`) | HDMI (HSTX) | PCM5102A (I2S), HDMI | USB (hub); PS/2, NES on its I/O header |
 | `OL` | Olimex RP2350pc (its own RP2350B; not the PICO-PC carrier) | HDMI (HSTX, its own pair order) | ES8311 (I2S), HDMI | USB (hub) |
@@ -29,7 +30,7 @@ Every HDMI output carries sound (data islands) or runs as DVI (`frank_video_set_
 board with HSTX pins can take the PIO back-end too (`-DFRANK_HDMI_BACKEND=pio`). Every HDMI
 board can take `-DFRANK_HDMI_BACKEND=murm`: murm386's plain DVI over PIO (no data islands,
 preambles or guard bands), for the older DVI monitors the other two lose; no HDMI sound.
-`boards/unverified/` holds boards whose sources contradict themselves (Pimoroni Pico DV).
+`boards/unverified/` is for a board whose sources contradict each other, until a bench run settles it.
 
 `boards/fleet/` is the run-time side: every board frank-test can identify (14 and a
 fallback), its full pin map, capabilities and pin signature, generated into the C table

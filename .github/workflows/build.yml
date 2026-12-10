@@ -33,7 +33,7 @@ jobs:
       matrix:
         # not TW: unstable (boards/tw.yaml), cmake refuses it; its code still
         # compiles in variants, with FRANK_ALLOW_UNSTABLE
-        board: [M1, M2, NA, NB, SL, SB, FZ, FN, Z0, PC, AF, OL]
+        board: [M1, M2, NA, NB, SL, SB, FZ, FN, Z0, DV, PC, AF, OL]
         example: [hello, video, diag]
         exclude:
           - {board: SL, example: video}   # the slaves have no HDMI

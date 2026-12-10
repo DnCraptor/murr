@@ -222,6 +222,166 @@
    }
   }
  },
+ "DV": {
+  "audio": {
+   "i2s": {
+    "bclk": 27,
+    "dac": "PCM5100A",
+    "data": 26,
+    "lrck": 28
+   },
+   "pwm": {
+    "left": 27,
+    "right": 26
+   }
+  },
+  "clocks": {
+   "cpu_mhz": 504,
+   "flash_mhz": 66,
+   "psram_mhz": 133,
+   "vreg": 1.65
+  },
+  "console": {
+   "default": "usb",
+   "uart": {
+    "inst": 1,
+    "rx": 21,
+    "tx": 20
+   }
+  },
+  "covers": [
+   "Pimoroni Pico DV Demo Base"
+  ],
+  "flash": {
+   "bytes": "16M",
+   "part": "W25Q128JV"
+  },
+  "gpio": {
+   "10": [
+    "video.hdmi"
+   ],
+   "11": [
+    "video.hdmi"
+   ],
+   "12": [
+    "video.hdmi"
+   ],
+   "13": [
+    "video.hdmi"
+   ],
+   "14": [
+    "ps2"
+   ],
+   "15": [
+    "ps2"
+   ],
+   "18": [
+    "sd"
+   ],
+   "19": [
+    "sd"
+   ],
+   "20": [
+    "console.uart"
+   ],
+   "21": [
+    "console.uart"
+   ],
+   "22": [
+    "sd"
+   ],
+   "25": [
+    "led"
+   ],
+   "26": [
+    "audio.i2s",
+    "audio.pwm"
+   ],
+   "27": [
+    "audio.i2s",
+    "audio.pwm"
+   ],
+   "28": [
+    "audio.i2s"
+   ],
+   "47": [
+    "psram"
+   ],
+   "5": [
+    "sd"
+   ],
+   "6": [
+    "video.hdmi"
+   ],
+   "7": [
+    "video.hdmi"
+   ],
+   "8": [
+    "video.hdmi"
+   ],
+   "9": [
+    "video.hdmi"
+   ]
+  },
+  "id": "DV",
+  "led": {
+   "plain": 25
+  },
+  "mcu": "rp2350b",
+  "name": "Pimoroni Pico DV Demo Base, Pico Plus 2 (DVp2)",
+  "pio": {
+   "i2s": 2,
+   "ps2": 0,
+   "sd": 0,
+   "video": 1
+  },
+  "pio_gpio_base": {
+   "0": 0,
+   "1": 0,
+   "2": 0
+  },
+  "ps2": {
+   "kbd_clk": 14,
+   "kbd_dat": 15
+  },
+  "psram": {
+   "bytes": "8M",
+   "cs": 47,
+   "part": "APS6404L"
+  },
+  "role": "single",
+  "sd": {
+   "clk": 5,
+   "cmd": 18,
+   "dat0": 19,
+   "dat3": 22,
+   "mode": "spi",
+   "spi": 1
+  },
+  "shared": [
+   [
+    "audio.i2s",
+    "audio.pwm"
+   ]
+  ],
+  "sources": [
+   "pico-amiga cmake/boards.cmake PICO_DV (run on the bench, 2026-10..12), src/pico/tmds_pio.h (lane order checked against pico-speccy's hdmi_pins_pio)",
+   "pico-speccy cmake/board-pins.cmake PICO_DV, src/drivers/hdmi/hdmi.h (lane order)"
+  ],
+  "usb": {
+   "native": "host"
+  },
+  "video": {
+   "hdmi": {
+    "backend": "pio",
+    "base": 6,
+    "clk": 6,
+    "data": 8,
+    "invert_pairs": true,
+    "rgb_not_bgr": true
+   }
+  }
+ },
  "FN": {
   "clocks": {
    "cpu_mhz": 504,
