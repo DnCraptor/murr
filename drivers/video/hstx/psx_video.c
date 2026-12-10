@@ -410,17 +410,17 @@ typedef struct {
 
 static inline void __scratch_x("") get_scanline_state(uint32_t v_scanline, scanline_state_t *state)
 {
-    state->vsync_active = (v_scanline >= MODE_V_FRONT_PORCH && v_scanline < (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH));
-    state->front_porch = (v_scanline < MODE_V_FRONT_PORCH);
-    state->back_porch = (v_scanline >= MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH &&
-                         v_scanline < MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH + MODE_V_BACK_PORCH);
+    const uint32_t fp = MODE_V_FRONT_PORCH, sync_end = fp + MODE_V_SYNC_WIDTH, bp_end = sync_end + MODE_V_BACK_PORCH;
+    const uint32_t blank = (uint32_t)MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES;
+    state->vsync_active = (v_scanline >= fp && v_scanline < sync_end);
+    state->front_porch = (v_scanline < fp);
+    state->back_porch = (v_scanline >= sync_end && v_scanline < bp_end);
     state->active_video = (!state->vsync_active && !state->front_porch && !state->back_porch);
 
-    state->send_acr = (v_scanline >= (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH) &&
-                       v_scanline < (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES) && (v_scanline % 4 == 0));
+    state->send_acr = (v_scanline >= sync_end && v_scanline < blank && (v_scanline % 4 == 0));
 
     if (state->active_video) {
-        state->active_line = v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
+        state->active_line = v_scanline - blank;
     } else {
         state->active_line = 0;
     }
