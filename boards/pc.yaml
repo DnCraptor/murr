@@ -20,7 +20,9 @@ console:
   uart: {inst: 0, tx: 0, rx: 1}   # DBG1 header, shared with the PS/2 keyboard
 usb: {native: host}
 video:
-  # Olimex PICO-PC: D2 precedes D1 (pico-gameboy's PICO_PC serializer).
+  # the connector wires the red and green pairs the other way round, D2 before D1
+  # (pico-speccy's HDMI_PINMAP_SWAP_RG, pico-gameboy's PICO_PC serializer,
+  # pico-amiga's lane_bit; the owner confirmed it 2026-12-11)
   hdmi: {backend: hstx, base: 12, clk: 12, data: 14, rgb_not_bgr: true, invert_pairs: true,
          pairs: [CK-, D0-, D2-, D1-]}
   vga: {base: 12}
