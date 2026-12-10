@@ -22,10 +22,6 @@
 /* frank_video_force_dvi: DVI for the rest of this boot */
 static bool dvi_forced;
 
-#ifndef FRANK_HDMI_AUDIO_RING
-#define FRANK_HDMI_AUDIO_RING 1024   /* frames, a power of two */
-#endif
-
 /* ---- the audio ring: one writer (the firmware), one reader (the line IRQ) ---- */
 /* not with murm (DVI only): no frank_hdmi_audio_*, so frank_audio has no HDMI */
 #if !FRANK_VIDEO_HDMI_MURM
@@ -91,7 +87,7 @@ static void window_whole(frank_window_t *w) {
 
 /* the single-mode back-ends: their one row from the catalogue, so that
  * frank_video_cur_timing() and frame_lines() answer there too */
-static void catalogue_init(int vb) {
+static void __attribute__((unused)) catalogue_init(int vb) {   /* not on HSTX */
     if (!frank_video_timing(FRANK_MODE_640x480_60, vb, FRANK_CPU_MHZ, &cur_timing))
         frank_video_timing(FRANK_MODE_640x480_60, FRANK_VB_HSTX, 252, &cur_timing);   /* the VESA row */
     window_whole(&window);

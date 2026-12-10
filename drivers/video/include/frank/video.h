@@ -165,8 +165,14 @@ const char *frank_video_backend(void);   /* "hstx", "pio", "murm", "vga" or "com
 
 /* ---- HDMI audio: 16-bit stereo at 44.1 kHz (or frank_hdmi_audio_rate's) ---- */
 
+/* the ring's size in frames, a power of two (a firmware may set its own) */
+#ifndef FRANK_HDMI_AUDIO_RING
+#define FRANK_HDMI_AUDIO_RING 1024   /* 23 ms at 44.1 kHz, 21 at 48 */
+#endif
 /* Queue frames (left in the low half, right in the high half). Returns how
- * many fitted; the ring holds FRANK_HDMI_AUDIO_RING frames (1024 = 23 ms). */
+ * many fitted; the ring holds FRANK_HDMI_AUDIO_RING frames. A firmware that
+ * feeds it from its own clock steers its rate by frank_hdmi_audio_free()
+ * (pico-amiga: +-1 % about the middle), as the ring plays on the pixel clock. */
 unsigned frank_hdmi_audio_write(const uint32_t *frames, unsigned n);
 unsigned frank_hdmi_audio_free(void);
 /* frames the HDMI output has taken so far (its real rate: 44100 a second) */
