@@ -256,14 +256,35 @@ function(frank_firmware target)
     else()
         pico_set_linker_script(${target} ${FRANK_SDK_DIR}/ld/memmap_frank.ld)
     endif()
+    # the script's INCLUDE fragments: the SDK's empty ones unless frank_linker_fragments()
     target_link_options(${target} PRIVATE
+        "LINKER:-L${FRANK_SDK_DIR}/ld"
         -Wl,--wrap=panic
         -Wl,--wrap=__cxa_allocate_exception
         -Wl,--print-memory-usage
     )
+    pico_add_link_depend(${target} ${FRANK_SDK_DIR}/ld/frank_memory.ld ${FRANK_SDK_DIR}/ld/frank_ram_first.ld
+        ${FRANK_SDK_DIR}/ld/frank_post_data.ld ${FRANK_SDK_DIR}/ld/frank_post_bss.ld)
     string(TOLOWER "${FRANK_BOARD}" _bl)
     set_target_properties(${target} PROPERTIES OUTPUT_NAME "${_bl}_${FW_NAME}")
     pico_add_extra_outputs(${target})
+endfunction()
+
+# frank_linker_fragments(<target> <dir>): the firmware's own copies of the
+# linker script's INCLUDE fragments, from <dir> (any it does not have stay the
+# SDK's empty ones): frank_memory.ld (extra MEMORY regions), frank_ram_first.ld
+# (a section at ORIGIN(RAM), 64 KB-aligned: the LUT video backend's entry window,
+# pico-amiga's .hdmi_lut), frank_post_data.ld (after .data: code overlays with
+# their load images in flash, pico-amiga's Musashi handler sets), frank_post_bss.ld
+# (after .bss). Works with the plain script and after frank_linker_script().
+function(frank_linker_fragments target dir)
+    get_filename_component(dir "${dir}" ABSOLUTE)
+    target_link_options(${target} BEFORE PRIVATE "LINKER:-L${dir}")
+    foreach(_f frank_memory.ld frank_ram_first.ld frank_post_data.ld frank_post_bss.ld)
+        if(EXISTS ${dir}/${_f})
+            pico_add_link_depend(${target} ${dir}/${_f})
+        endif()
+    endforeach()
 endfunction()
 
 # frank_linker_script(<target> [STACK_KB <n>] [BSS_OVERLAY <objlib>...]):
