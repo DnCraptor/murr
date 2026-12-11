@@ -81,7 +81,10 @@ on average and 45 us at most (a 64-colour ramp line with the island: every colou
 is encoded for that line, pico-amiga's scheme, so a line's cost is its colours), against a
 line of 31.7 us at 25.2 MHz, with three lines of slack. The 90 Hz rows with the scanlines
 on cannot sustain 64-colour lines (a build per output line); a persistent page for a
-firmware with one palette is the lever, not taken. Not yet: DV, M1 and Z0 on the bench
+firmware with one palette is the lever, not taken. **pico-amiga on the LUT, m2p2 at 378
+the same day** (`-DVIDEO_LUT=ON`: its PICO_DV setting, 4 pages of 720, PAL8 / PAL4 x1 and
+RGB444 x2, the audio ring 512): picture, HDMI sound and the menu as on HSTX, the heap
+11 KB where HSTX leaves 21. Not yet: DV, M1 and Z0 on the bench
 (the Z0 go / no-go), 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
