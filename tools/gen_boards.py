@@ -144,6 +144,15 @@ def check(b, claims):
         errs.append(f"psram.cs_rp2350a: GPIO{ps['cs_rp2350a']} does not exist on the RP2350A")
     if "cs_rp2350b" in ps and not 0 <= ps["cs_rp2350b"] < 48:
         errs.append(f"psram.cs_rp2350b: GPIO{ps['cs_rp2350b']} does not exist on the RP2350B")
+    # the probe order: XIP_CS1n is on GPIO 0, 8, 19 and 47 only (47 is skipped at
+    # run time on an RP2350A); a pin goes on the list only if nothing on the board
+    # drives it at power-up, so it is not a pin claim (GPIO0 is the console UART /
+    # PS/2 pair where it is listed: a chip found there keeps it)
+    probe = ps.get("cs_probe", [])
+    if not isinstance(probe, list) or any(p not in (0, 8, 19, 47) for p in probe):
+        errs.append("psram.cs_probe: a list of XIP_CS1n pins, each one of 0, 8, 19, 47")
+    elif len(set(probe)) != len(probe):
+        errs.append("psram.cs_probe: a pin twice")
     # PIO: every pin of an instance inside one 32-pin window
     bases = {}
     by_pio = {}
@@ -323,6 +332,9 @@ def header(b, bases):
     out = [(m, v) for m, v in out if not m.startswith("FRANK_PSRAM_BYTES")]
     if ps:
         out.append(("FRANK_PSRAM_BYTES", f"({size_bytes(ps.get('bytes', '8M')) // (1 << 20)} * 1024 * 1024)"))
+    if ps.get("cs_probe"):
+        # the chip selects frank_psram_probe() tries after the package's, in order
+        out.append(("FRANK_PSRAM_CS_PROBE", ", ".join(str(p) for p in ps["cs_probe"])))
     for m, v in out:
         L.append(f"#define {m} {v}")
     # guarded: a firmware may move a driver to another PIO (pico-speccy: HDMI to
@@ -347,7 +359,9 @@ def doc(b, owner, bases):
                + " (cmake refuses it unless -DFRANK_ALLOW_UNSTABLE=ON)"] if b.get("status") else []) + [
          f"- **Flash:** {b.get('flash', {}).get('bytes', '?')} {b.get('flash', {}).get('part', '')}".rstrip(),
          f"- **PSRAM:** {b.get('psram', {}).get('bytes', '?')} on CS GPIO{b.get('psram', {}).get('cs', '?')}"
-         + (f" (GPIO{b['psram']['cs_rp2350a']} with an RP2350A)" if "cs_rp2350a" in b.get("psram", {}) else ""),
+         + (f" (GPIO{b['psram']['cs_rp2350a']} with an RP2350A)" if "cs_rp2350a" in b.get("psram", {}) else "")
+         + (f" (GPIO{b['psram']['cs_rp2350b']} with an RP2350B module)" if "cs_rp2350b" in b.get("psram", {}) else "")
+         + (", then probed on GPIO" + " / ".join(str(p) for p in b["psram"]["cs_probe"]) if b.get("psram", {}).get("cs_probe") else ""),
          ]
     c = b["clocks"]
     if b["mcu"] == "rp2040":

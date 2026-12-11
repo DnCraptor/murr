@@ -5,7 +5,7 @@ Generated from [`boards/pc.yaml`](../../boards/pc.yaml) by `tools/gen_boards.py`
 - **MCU:** RP2350A, role single
 - **Covers:** Olimex PICO-PC
 - **Flash:** 4M
-- **PSRAM:** 8M on CS GPIO8
+- **PSRAM:** 8M on CS GPIO8 (GPIO47 with an RP2350B module), then probed on GPIO47 / 8 / 0
 - **Clocks:** CPU 504 MHz at 1.65 V, PSRAM ≤ 133 MHz, flash ≤ 66 MHz
 - **Console:** USB CDC by default; UART0 TX GPIO0 / RX GPIO1
 - **HDMI:** HSTX on GPIO12-19 (clock pair GPIO12)

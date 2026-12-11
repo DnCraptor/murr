@@ -111,9 +111,13 @@ owner. The LUT's first run at 504 (the serializer at clk_sys / 10: 50.4 MHz rows
 screen (pico-amiga's "no PSRAM") with two modules, the same on the `-DVIDEO_FRANK=OFF`
 A/B, so not the video path: one module's PSRAM is on GPIO 8 (the display's G0 on a
 Murmulator 1: unusable there), the other an RP2350B with its chip on 19 where the SDK's
-package rule takes 47; a module with the chip on 47 runs (picture on VGA). pico-amiga
-now probes pico-speccy's candidate pins after the package's, and a failed
-`frank_psram_init_cs` releases its pin. The LUT itself on M1 is not seen (VGA there).
+package rule takes 47; a module with the chip on 47 runs (picture on VGA). The SDK now
+probes the board file's `psram.cs_probe` pins after the package's (`frank_psram_probe`,
+pico-speccy's lists: M1 47 / 19, M2 and PC 47 / 8 / 0, DV and Z0 47 / 0), a failed
+`frank_psram_init_cs` releases its pin, and `frank_psram_answered_cs` tells an empty
+socket from a part that answered its ID and failed the read-back (pico-amiga's red
+against yellow). The 19 module still red with the probe (2026-12-11, evening): the
+diagnosis image is on the bench. The LUT itself on M1 is not seen (VGA there).
 Not yet: M1's HDMI on the LUT, 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on

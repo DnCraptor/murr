@@ -13,7 +13,7 @@ sources:
   - pico-amiga cmake/boards.cmake PICO_DV (run on the bench, 2026-10..12), src/pico/tmds_pio.h (lane order checked against pico-speccy's hdmi_pins_pio)
   - pico-speccy cmake/board-pins.cmake PICO_DV, src/drivers/hdmi/hdmi.h (lane order)
 flash: {bytes: 16M, part: W25Q128JV}
-psram: {cs: 47, bytes: 8M, part: APS6404L}
+psram: {cs: 47, bytes: 8M, part: APS6404L, cs_probe: [47, 0]}   # 0: the base's PSRAM pad (pico-speccy)
 clocks:                 # PSRAM and flash untuned here (pico-amiga runs 252 / 378 / 504): the safe maxima
   cpu_mhz: 504
   vreg: 1.65

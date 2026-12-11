@@ -97,7 +97,14 @@ size_t n = frank_psram_init_cs(d->pins.psram_cs, 133);   // the descriptor's CS
 frank_heap_add_psram(n);                                 // malloc grows into it
 ```
 
-`examples/runtime` does it from the console (`~C board next~`).
+`examples/runtime` does it from the console (`~C board next~`). A firmware built for one
+board file but with the board's own boot (pico-amiga) calls `frank_psram_probe(mhz)`
+instead: the package's chip select first, then the board file's `psram.cs_probe` pins in
+their order (`FRANK_PSRAM_CS_PROBE`: the module's other pin on M1, the carrier's PSRAM pads
+on M2 / PC / DV / Z0), which is what `frank_psram_init()` does for a static board. A chip
+found on the console UART's pin (GPIO0 on M2 / PC) keeps it: that console goes dark. After
+a failed probe `frank_psram_answered_cs()` tells an empty socket (-1) from a part that
+answered the Read ID and failed the read-back (wiring, a part that is not APS6404-compatible).
 
 ## CMake helpers
 

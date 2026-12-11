@@ -37,6 +37,8 @@ static uint8_t psram_id[2];
 static unsigned freq_cap_mhz;
 static size_t detected;
 static int active_cs = -1;   /* the CS frank_psram_init_cs() set up */
+static int answered_cs = -1; /* a CS whose part answered the ID and failed the read-back */
+static uint8_t answered_id[2];
 
 unsigned frank_psram_cs(void) {
     if (active_cs >= 0) return (unsigned)active_cs;
@@ -203,7 +205,33 @@ extern uint8_t __psram_data_start__[], __psram_data_end__[], __psram_data_load__
 extern uint8_t __psram_bss_start__[], __psram_bss_end__[];
 
 size_t frank_psram_init(void) {
-    return frank_psram_init_cs(frank_psram_cs(), FRANK_PSRAM_MHZ);
+    return frank_psram_probe(FRANK_PSRAM_MHZ);
+}
+
+size_t frank_psram_probe(unsigned max_mhz) {
+    const unsigned first = frank_psram_cs();
+    size_t n = frank_psram_init_cs(first, max_mhz);
+#ifdef FRANK_PSRAM_CS_PROBE
+    /* the board's other XIP_CS1 pins, in its order: a module with its chip on
+     * another pin than the package rule's (an RP2350B with it on 19 in an M1
+     * socket), the carrier's own PSRAM pads (M2 / PC: 8 and 0) */
+    static const uint8_t more[] = { FRANK_PSRAM_CS_PROBE };
+    const bool rp2350a = *((io_ro_32 *)(SYSINFO_BASE + SYSINFO_PACKAGE_SEL_OFFSET)) & 1u;
+    for (unsigned i = 0; !n && i < sizeof more; i++) {
+        const unsigned cs = more[i];
+        if (cs == first || (rp2350a && cs > 29u)) continue;
+        n = frank_psram_init_cs(cs, max_mhz);
+    }
+#endif
+    return n;
+}
+
+int frank_psram_answered_cs(uint8_t *mfid, uint8_t *kgd) {
+    if (answered_cs >= 0) {
+        if (mfid) *mfid = answered_id[0];
+        if (kgd) *kgd = answered_id[1];
+    }
+    return answered_cs;
 }
 
 size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz) {
@@ -222,7 +250,15 @@ size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz) {
     }
     if (detected < (1u << 20)) {
         /* no chip there: the pin back to its reset function, so a probe of the
-         * next candidate does not leave a second CS1 output beside the winner */
+         * next candidate does not leave a second CS1 output beside the winner.
+         * A part that answered the ID (APS6404: 0D 5D) and still failed the
+         * read-back at 33 MHz is a wiring or a compatibility fault, not an
+         * empty socket: kept for the firmware's diagnosis. */
+        if (psram_id[1] == 0x5D || psram_id[0] == 0x0D) {
+            answered_cs = (int)cs;
+            answered_id[0] = psram_id[0];
+            answered_id[1] = psram_id[1];
+        }
         gpio_deinit(cs);
         active_cs = -1;
         freq_cap_mhz = 0;
