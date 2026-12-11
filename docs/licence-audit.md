@@ -31,5 +31,8 @@ hdmi_pio is the author's own. The author decides; nothing was changed here.
 | SPI SD (`sdcard.c`, `pio_spi`) | Elehobica | BSD-2 | BSD | OK |
 | FatFs | ChaN | BSD-1 | — | OK |
 | link, clocks, psram, platform, audio | own | — | GPL-2/3 | relicense to MIT |
+| PIO LUT HDMI `hdmi_lut.c`, `tmds_lut.h`, `tmds_pio.h` (video-v2 phase 3, 2026-12-11) | pico-amiga `src/pico/video_pio.c`, `tmds_lut.h`, `tmds_pio.h` (the author's own; the scheme pico-speccy's `hdmi.c`) | GPL-3 (pico-amiga) | MIT | own → MIT |
+| TMDS pair tables `tmds_pair.h` | pico-speccy (the balanced character pairs), through pico-amiga's `tmds_pair.h` | GPL-3 | MIT | own → MIT |
+| the HDMI packets of the LUT (`hstx_packet.c`, shared with HSTX) | pico_hdmi | public domain | — | MIT OK |
 
 Side finding: frank-dos and murm386 (MIT) ship the pico-nes-derived PIO HDMI driver.

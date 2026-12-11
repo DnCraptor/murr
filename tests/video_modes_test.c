@@ -248,7 +248,10 @@ int main(void) {
         t.h_active = 640; t.pixel_hz = 31500000;
         CHECK(frank_timing_check(&t, FRANK_VB_VGA_PIO, 504) && !frank_timing_check(&t, FRANK_VB_HSTX, 504), "31.5 MHz: VGA 504 / 16, not HSTX");
         t.pixel_hz = 25200000; t.h_sync = 40;
-        CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504) && frank_timing_check(&t, FRANK_VB_PIO_LUT, 504), "an hsync under 44 holds no island on HSTX");
+        CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504) && !frank_timing_check(&t, FRANK_VB_PIO_LUT, 504) &&
+              frank_timing_check(&t, FRANK_VB_VGA_PIO, 504), "an hsync under 44 holds no island on HSTX or the LUT; VGA sends none");
+        t.h_sync = 45; t.h_bp = 49;
+        CHECK(!frank_timing_check(&t, FRANK_VB_PIO_LUT, 504) && frank_timing_check(&t, FRANK_VB_HSTX, 504), "the LUT's slots are two pixels: every field even");
         t.h_sync = 96; t.h_bp = 8;
         CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504), "a back porch under 10 holds no video preamble on HSTX");
     }

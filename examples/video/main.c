@@ -147,8 +147,7 @@ static void draw_status(void) {
 }
 
 static void core1_main(void) {
-    frank_video_start();   /* the line IRQ on this core */
-    while (1) __wfi();
+    frank_video_run(NULL);   /* the line IRQ on this core; the LUT's lines built here too */
 }
 
 /* the HDMI test tone only where the back-end carries HDMI sound: never murm

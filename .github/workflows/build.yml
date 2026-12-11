@@ -106,6 +106,13 @@ jobs:
           - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=vga"}
           - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=composite"}
           - {board: M2, example: video, opts: "-DFRANK_HDMI_BACKEND=pio"}
+          # the LUT HDMI back-end (opt-in): on the PIO boards, on an HSTX board, and at its
+          # three knob settings (full, pico-speccy's, the 1-page one)
+          - {board: DV, example: video, opts: "-DFRANK_HDMI_BACKEND=lut"}
+          - {board: Z0, example: video, opts: "-DFRANK_HDMI_BACKEND=lut"}
+          - {board: M1, example: video, opts: "-DFRANK_HDMI_BACKEND=lut -DFRANK_HDMI_LUT_DIRECT=OFF"}
+          - {board: M2, example: video, opts: "-DFRANK_HDMI_BACKEND=lut -DFRANK_HDMI_LUT_PAGES=1"}
+          - {board: DV, example: hello, opts: "-DFRANK_HDMI_BACKEND=lut -DFRANK_HDMI_LUT_DIRECT=OFF -DFRANK_HDMI_LUT_PAIRS=OFF"}
           - {board: M2, example: diag, opts: "-DFRANK_CONSOLE=uart"}
           - {board: NA, example: dual, opts: ""}
           - {board: NB, example: dual, opts: ""}

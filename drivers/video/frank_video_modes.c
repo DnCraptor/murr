@@ -200,6 +200,9 @@ bool frank_timing_check(const frank_timing_t *t, int vb, unsigned mhz) {
     /* HSTX: the data island and its preamble in the hsync, the video preamble
      * and guard band in the back porch; a run is a 12-bit count */
     if (vb == FRANK_VB_HSTX && (t->h_sync < 44 || t->h_bp < 10 || t->h_bp + t->h_active > 4095)) return false;
+    /* PIO LUT: the same island and lead, in slots of two pixels (every field even) */
+    if (vb == FRANK_VB_PIO_LUT && (t->h_sync < 44 || t->h_bp < 10 || ((t->h_fp | t->h_sync | t->h_bp) & 1)))
+        return false;
     return clock_ok(vb, mhz, t->pixel_hz);
 }
 

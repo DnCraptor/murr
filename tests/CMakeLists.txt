@@ -10,3 +10,18 @@ add_executable(video_modes_test video_modes_test.c ${FRANK_SDK_DIR}/drivers/vide
 target_include_directories(video_modes_test PRIVATE ${FRANK_SDK_DIR}/drivers/video/include)
 target_compile_options(video_modes_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME video_modes COMMAND video_modes_test)
+
+# the PIO LUT HDMI back-end's encoder, in four builds: the full one (every row
+# of the catalogue: the widest line), Z0's lanes and pairs, pico-speccy's knobs
+# (no direct colour), the one-page build
+function(frank_lut_test name)
+    add_executable(${name} tmds_lut_test.c ${FRANK_SDK_DIR}/drivers/video/frank_video_modes.c)
+    target_include_directories(${name} PRIVATE ${FRANK_SDK_DIR}/drivers/video/include ${FRANK_SDK_DIR}/drivers/video/pio)
+    target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(${name} PRIVATE ${ARGN})
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+frank_lut_test(tmds_lut_test FRANK_VIDEO_MAX_W=1440)
+frank_lut_test(tmds_lut_test_z0 FRANK_VIDEO_HDMI_RGB_NOT_BGR=0 FRANK_VIDEO_HDMI_INVERT_PAIRS=0)
+frank_lut_test(tmds_lut_test_speccy FRANK_HDMI_LUT_PAGES=5 FRANK_HDMI_LUT_DIRECT=0 FRANK_HDMI_LUT_PAIRS=1)
+frank_lut_test(tmds_lut_test_small FRANK_HDMI_LUT_PAGES=1)

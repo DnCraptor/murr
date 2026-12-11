@@ -39,14 +39,33 @@ frank_firmware(myfw)                          # the platform, linker script, con
 | `FRANK_USB_MSC` | `ON`, `OFF` | `OFF`: with `ON` (and a USB host) a USB stick on the host port is FatFs volume `1:` (`frank_usb_disk_*`, `frank/storage.h`) |
 | `FRANK_VIDEO_OUT` | `hdmi`, `vga`, `composite` (504 MHz only: [why](gotchas/composite-504-only.md); M1P1, M2P1: 252 MHz bring-up) | `hdmi` |
 | `FRANK_VGA_BACKEND` | `hstx` (DispHSTX, GPIO12-19), `pio` (any pins) | `hstx` where the ladder is on GPIO12-19, else `pio` |
-| `FRANK_HDMI_BACKEND` | `hstx`, `pio`, `murm` (plain DVI over PIO, murm386's: for older DVI monitors; no HDMI sound, 320x240 only, clk_sys 252, 378 or 504 MHz) | the board's (PIO is the only one off GPIO12-19) |
+| `FRANK_HDMI_BACKEND` | `hstx`, `pio`, `lut` (PIO HDMI by lookup, pico-amiga's `video_pio.c`: the whole catalogue, window, line formats and HDMI sound on a PIO board; `frank_video_pump()` on the video core builds the lines; its SRAM by the three knobs below), `murm` (plain DVI over PIO, murm386's: for older DVI monitors; no HDMI sound, 320x240 only, clk_sys 252, 378 or 504 MHz) | the board's (PIO is the only one off GPIO12-19; `lut` is opt-in there until it has been measured at `pio`'s size: [migrations/video-v2.md](migrations/video-v2.md)) |
+| `FRANK_HDMI_LUT_PAGES` | `1`, `3`, `4`, `5`: pages of the LUT's entry window. `1`: one key space a frame, PAL8 / PAL4 by index on the frame palette (or a line's, re-encoded when the pointer changes), no direct colour, no pairs (the small firmware); `3..5`: a page a line, every line's own colours (5 outlives the four line buffers; 3 keeps every row's two lines built, 4 copies them) | 5 |
+| `FRANK_HDMI_LUT_DIRECT` | `ON`, `OFF`: RGB444 / RGB555 lines on the LUT (the map keyed by colour: 4096 keys and 64x64 pairs, 8.5 KB; `OFF`: a 1 KB map, PAL8 / PAL4 only, `frank_video_formats()` says so) | ON |
+| `FRANK_HDMI_LUT_PAIRS` | `ON`, `OFF`: two different colours in one slot of the LUT (`tab_mix`, 12 KB): hires lines (`xscale` 1) and the x3 / x1.5 scales; `OFF`: such a slot shows its left pixel doubled | ON |
 | `FRANK_HDMI_DVI` | `ON`, `OFF` | `OFF`: plain DVI from power-on, the HDMI link only while the sound is on HDMI (`frank_audio`); DEL held in the first 6 s after boot forces DVI for that boot (`frank_input_poll`); `ON`: the HDMI back-end (hstx or pio) in plain DVI for good, no HDMI sound: the same lines with no data islands, preambles or guard bands (DnCraptor's murm386 HSTX driver), every mode and clock of the back-end |
 | `FRANK_CPU_MHZ`, `FRANK_VREG`, `FRANK_PSRAM_MHZ`, `FRANK_FLASH_MHZ`, `FRANK_*_RXDELAY` | a number (`FRANK_VREG`: `VREG_VOLTAGE_1_80`); a compile definition of the firmware's does the same | the board file's (tuned values; at another clock the safe PSRAM / flash maxima) |
 | `FRANK_VIDEO_NO_HIRES` (a compile definition) | `1`: the HSTX line buffers stay 320 pixels wide (3.2 KB of SRAM back); no 640x480 rows, no mode wider than 640, no hires lines | unset |
-| `FRANK_VIDEO_MAX_W` (a compile definition) | the widest output line the firmware builds (HSTX: 12 bytes of SRAM a pixel): 800 takes the standard rows and 800x600; the big modes need 1024, 1280, 1440 or 1980 (1280x720 at 378 MHz) | 800 |
+| `FRANK_VIDEO_MAX_W` (a compile definition) | the widest output line the firmware builds (HSTX: 12 bytes of SRAM a pixel; the LUT: 8 bytes a pixel per page of the window plus 4 for the four line buffers, 1440 at most) : 800 takes the standard rows and 800x600; the big modes need 1024, 1280, 1440 or 1980 (1280x720 at 378 MHz) | 800 |
 
-The host tests of the SDK's pure-C parts (the mode catalogue): `cmake -S tests -B
-b-tests && cmake --build b-tests && ctest --test-dir b-tests`.
+The LUT back-end's SRAM by its knobs, `nm -S` on `examples/video` for M2 at 378 MHz (built
+with `FRANK_VIDEO_MAX_W` 1980, so the window takes 1440-pixel lines; a firmware at the
+default 800 has a window of 34 KB at 5 pages, 12 KB at 1, and 4 KB of line buffers):
+
+| Setting | Window | `tl` (map, keys) | Tables (`tab_r`, `tab_gb`, `tab_mix`) | Line buffers | In all | `.bss` of the image |
+|---|---|---|---|---|---|---|
+| full (5 pages, direct, pairs) | 60.3 KB | 8.9 KB | 16.2 KB | 6.8 KB | 93.2 KB | 415.6 KB |
+| pico-speccy's (5 pages, no direct, pairs) | 60.3 KB | 1.4 KB | 16.2 KB | 6.8 KB | 85.7 KB | 408.1 KB |
+| 5 pages, no direct, no pairs | 60.3 KB | 1.4 KB | 4.2 KB | 6.8 KB | 73.7 KB | 396.1 KB |
+| 1 page | 15.3 KB | 1.9 KB | 4.2 KB | 6.8 KB | 29.2 KB | 351.6 KB |
+
+The same example on `pio` (hdmi_pio) is 327.5 KB of `.bss`, on `hstx` 359.3 KB. The 1-page
+LUT's code in SRAM is 10.1 KB against the full setting's 15.7 KB (the kernels per format
+and scale).
+
+The host tests of the SDK's pure-C parts (the mode catalogue, the LUT's line builder
+against a plain TMDS encoder, at the three knob settings and both lane orders): `cmake -S
+tests -B b-tests && cmake --build b-tests && ctest --test-dir b-tests`.
 
 The native USB port cannot be the console and the host at once: the build refuses
 `FRANK_CONSOLE=usb` with `FRANK_USB_HOST=native` or `both`. With the host on PIO-USB the

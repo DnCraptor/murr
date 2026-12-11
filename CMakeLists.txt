@@ -177,13 +177,40 @@ endif()
 # the board's back-end, or PIO on an HSTX board (HSTX only reaches GPIO12-19);
 # murm on any board: murm386's plain DVI over PIO, for the older DVI monitors
 # the other two lose (no HDMI sound, 320x240 only, clk_sys a multiple of 252 MHz)
-set(FRANK_HDMI_BACKEND "${FRANK_BOARD_VIDEO_BACKEND}" CACHE STRING "HDMI back-end: hstx, pio or murm")
-set_property(CACHE FRANK_HDMI_BACKEND PROPERTY STRINGS hstx pio murm)
+# lut on any board: PIO HDMI by lookup (drivers/video/pio/hdmi_lut.c, pico-amiga's
+# video_pio.c): the catalogue of modes, a window, lines in the firmware's own format
+# with a palette per line, 4096 colours, the audio islands; opt-in on the PIO boards
+# (pio stays their default until it has been measured at hdmi_pio's size:
+# docs/migrations/video-v2.md), and the way to run the catalogue on a PIO board.
+# Its SRAM is set by three knobs (docs/building.md): the entry window of
+# FRANK_HDMI_LUT_PAGES pages (1: one palette a frame, 3..5: a page a line), the
+# colour map for RGB444 / RGB555 lines (FRANK_HDMI_LUT_DIRECT) and the tables for
+# two colours in one slot, hires lines and the x3 / x1.5 scales (FRANK_HDMI_LUT_PAIRS).
+set(FRANK_HDMI_BACKEND "${FRANK_BOARD_VIDEO_BACKEND}" CACHE STRING "HDMI back-end: hstx, pio, lut or murm")
+set_property(CACHE FRANK_HDMI_BACKEND PROPERTY STRINGS hstx pio lut murm)
 if(FRANK_HDMI_BACKEND STREQUAL "hstx" AND NOT FRANK_BOARD_VIDEO_BACKEND STREQUAL "hstx")
-    message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD}'s HDMI pins are out of HSTX's reach: FRANK_HDMI_BACKEND=pio")
+    message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD}'s HDMI pins are out of HSTX's reach: FRANK_HDMI_BACKEND=pio or lut")
 endif()
 if(FRANK_HDMI_BACKEND STREQUAL "pio" AND FRANK_BOARD_VIDEO_BACKEND STREQUAL "hstx")
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_USE_PIO=1)
+endif()
+set(FRANK_HDMI_LUT_PAGES 5 CACHE STRING "LUT HDMI: pages of the entry window (1, or 3..5: a page a line)")
+option(FRANK_HDMI_LUT_DIRECT "LUT HDMI: RGB444 / RGB555 lines (the colour map, 8 KB)" ON)
+option(FRANK_HDMI_LUT_PAIRS "LUT HDMI: two colours in a slot (hires lines, x3 / x1.5; 12 KB of tables)" ON)
+if(FRANK_HDMI_BACKEND STREQUAL "lut")
+    if(FRANK_HDMI_LUT_DIRECT)
+        set(_lut_direct 1)
+    else()
+        set(_lut_direct 0)
+    endif()
+    if(FRANK_HDMI_LUT_PAIRS)
+        set(_lut_pairs 1)
+    else()
+        set(_lut_pairs 0)
+    endif()
+    target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_HDMI_LUT=1
+        FRANK_HDMI_LUT_PAGES=${FRANK_HDMI_LUT_PAGES} FRANK_HDMI_LUT_DIRECT=${_lut_direct}
+        FRANK_HDMI_LUT_PAIRS=${_lut_pairs})
 endif()
 # DVI on the HDMI back-end (hstx or pio), as murm386's HSTX driver does it: the
 # same lines with nothing of HDMI's in them, so no HDMI sound. Without it the
@@ -210,6 +237,15 @@ elseif(FRANK_HDMI_BACKEND STREQUAL "hstx")
 elseif(FRANK_HDMI_BACKEND STREQUAL "pio")
     target_sources(frank_video INTERFACE
         ${FRANK_SDK_DIR}/drivers/video/pio/hdmi_pio.c
+        ${FRANK_SDK_DIR}/drivers/video/hstx/hstx_packet.c
+    )
+    target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/pio)
+elseif(FRANK_HDMI_BACKEND STREQUAL "lut")
+    if(FRANK_BOARD_VIDEO_BACKEND STREQUAL "")
+        message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD} has no HDMI")
+    endif()
+    target_sources(frank_video INTERFACE
+        ${FRANK_SDK_DIR}/drivers/video/pio/hdmi_lut.c
         ${FRANK_SDK_DIR}/drivers/video/hstx/hstx_packet.c
     )
     target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/pio)

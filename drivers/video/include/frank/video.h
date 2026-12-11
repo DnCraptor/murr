@@ -358,6 +358,30 @@ bool frank_video_set_line_callback(frank_video_line_fn fn);
 uint32_t frank_video_lines(void);
 uint32_t frank_video_frame_lines(void);
 uint32_t frank_video_late_lines(void);   /* lines the IRQ served after their DMA had started */
+/* PIO LUT: lines in which the serializer ran dry (the picture tore), and the
+ * microseconds its line builds have taken in all (a firmware's PERF line:
+ * the scanout's share of the video core). 0 on the other back-ends. */
+uint32_t frank_video_stalled_lines(void);
+uint32_t frank_video_build_us(void);
+
+/* ---- the back-ends that build lines on the CPU (PIO LUT) ---- */
+/* On the video core, between the firmware's own steps: one output line
+ * built, if the DMA was within two lines of the last (true), else nothing
+ * (false: the firmware's turn). frank_video_run(idle) does it before every
+ * call of idle; a firmware with its own loop on the video core calls it in
+ * every step, each step shorter than a line. A no-op (false) on the other
+ * back-ends, whose line IRQ builds. */
+bool frank_video_pump(void);
+/* PIO LUT: palette colours snapped to the levels whose doubled TMDS pair is
+ * one character twice (pico-speccy's Capture card mode): an MS2130 capture
+ * card's pixel-phase stage turns an ordinary pair into two colours. Any
+ * time (the tables are remade: a frame may flicker). false where the
+ * hardware makes the characters (HSTX) and there is nothing to snap. */
+bool frank_video_set_colour_snap(bool on);
+/* PIO LUT: its entry window (34 KB and more, by the knobs) for a firmware's
+ * other scanout while this one is not running (pico-amiga's VGA borrows it:
+ * one scanout runs per boot). NULL: running, too small, or another back-end. */
+void *frank_video_spare(uint32_t size);
 
 #ifdef __cplusplus
 }

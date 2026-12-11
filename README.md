@@ -28,6 +28,10 @@ flash and check firmware on the bench.
 
 Every HDMI output carries sound (data islands) or runs as DVI (`frank_video_set_dvi`); a
 board with HSTX pins can take the PIO back-end too (`-DFRANK_HDMI_BACKEND=pio`). Every HDMI
+board can take `-DFRANK_HDMI_BACKEND=lut`: PIO HDMI by lookup (pico-amiga's scanout), which
+runs the whole mode catalogue, window and line formats of the HSTX driver on PIO pins, with
+the firmware pumping the line builder on the video core (`frank_video_pump()`); its SRAM is
+set by three knobs ([docs/building.md](docs/building.md)). Every HDMI
 board can take `-DFRANK_HDMI_BACKEND=murm`: murm386's plain DVI over PIO (no data islands,
 preambles or guard bands), for the older DVI monitors the other two lose; no HDMI sound.
 `boards/unverified/` is for a board whose sources contradict each other, until a bench run settles it.

@@ -1,8 +1,10 @@
 /*
  * frank-sdk — the common 320x240 8-bit HDMI mode over either back-end, and
- * 640x480 8-bit (frank_video_set_mode) on HDMI; on HSTX also the catalogue
- * of modes, the window and lines in the firmware's own format (the line
- * builder, below the HSTX section).
+ * 640x480 8-bit (frank_video_set_mode) on HDMI; on HSTX and the PIO LUT also
+ * the catalogue of modes, the window and lines in the firmware's own format
+ * (HSTX: the line builder in its IRQ; the LUT: lines composed on the video
+ * core, frank_video_pump; the catalogue itself in the shared block near the
+ * end).
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: MIT
@@ -14,6 +16,7 @@
 
 #include "pico.h"
 #include "pico/time.h"
+#include "hardware/clocks.h"
 #include "hardware/structs/timer.h"
 #include "hardware/sync.h"
 
@@ -94,6 +97,36 @@ static void __attribute__((unused)) catalogue_init(int vb) {   /* not on HSTX */
         frank_video_timing(FRANK_MODE_640x480_60, FRANK_VB_HSTX, 252, &cur_timing);   /* the VESA row */
     window_whole(&window);
 }
+
+static unsigned __attribute__((unused)) sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
+
+/* the back-ends that take the catalogue, the window and lines in the
+ * firmware's own format: HSTX (the line builder in its IRQ) and the PIO LUT
+ * (the lines built by frank_video_pump on the video core) */
+#define FRANK_VIDEO_LINES                                                                         \
+    (!FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_HDMI_MURM &&             \
+     ((FRANK_VIDEO_HDMI_BACKEND_HSTX && !FRANK_VIDEO_USE_PIO && !FRANK_VIDEO_HDMI_LUT) || FRANK_VIDEO_HDMI_LUT))
+#if FRANK_VIDEO_LINES
+/* ---- the line path's state, shared by those back-ends ---- */
+static frank_video_line_fn line_fn;
+static bool started;
+static uint16_t pal12[256], pal12_next[256];   /* the frame palette as 0x0RGB */
+static volatile bool pal_pending;
+static frank_window_t window_next;
+static volatile bool win_pending;
+static frank_timing_t base_timing;   /* the row as asked for, before the fit */
+static void set_window_now(const frank_window_t *w);
+
+/* the common mode's rows as lines: PAL8 on the frame palette, doubled or
+ * (the hi-res mode) 1:1 */
+static void __not_in_flash_func(rows_as_lines)(uint32_t row, uint32_t sub, frank_line_t *out) {
+    (void)sub;
+    out->px = row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
+    out->w = (uint16_t)mode_w;
+    out->fmt = FRANK_PX_PAL8;
+    out->xscale = hires ? 1 : 2;
+}
+#endif
 
 #if FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_PIO
 /* ================= VGA through PIO: drivers/video/vga_pio, any pin base ================= */
@@ -397,7 +430,7 @@ static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK
 
 /* the back-end: the board's (boards/<id>.yaml video.hdmi.backend), or PIO on an
  * HSTX board when the build asks (cmake -DFRANK_HDMI_BACKEND=pio) */
-#elif FRANK_VIDEO_HDMI_BACKEND_HSTX && !FRANK_VIDEO_USE_PIO
+#elif FRANK_VIDEO_HDMI_BACKEND_HSTX && !FRANK_VIDEO_USE_PIO && !FRANK_VIDEO_HDMI_LUT
 /* ================= HSTX: psx_video, 320 BGR555 pixels doubled ================= */
 #define FRANK_VIDEO_IS_HSTX 1
 #include "hstx_data_island_queue.h"
@@ -406,7 +439,6 @@ static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK
 
 static uint16_t pal16[256];
 static uint16_t pal16_next[256];
-static volatile bool pal_pending;
 #if FRANK_VIDEO_PAIRS
 #define FRANK_VIDEO_HAS_PAIRS 1
 /* the pairs mode: an entry's two pixels in one word (first in the low half) */
@@ -674,13 +706,9 @@ bool frank_video_set_crt(int mode, int strength) {
  * (0x0RGB nibbles straight into the lanes): the frame palette, the border and
  * every line format end up in that. A row's output lines (yscale of them)
  * are built once where the callback hands back the same line for each. */
-static frank_video_line_fn line_fn;
-static bool builder, started;
+static bool builder;
 static volatile uint32_t build_max_us;   /* the longest line build (~C video~) */
-static uint16_t pal12[256], pal12_next[256];
 static uint16_t border_line[LINE_W] __attribute__((aligned(4)));
-static frank_window_t window_next;
-static volatile bool win_pending;
 
 static void fill_border(void) {
     const uint32_t b = window.border & 0x0fff, bb = b | b << 16;
@@ -698,16 +726,6 @@ static inline void __not_in_flash_func(fill_words)(uint16_t *d, uint32_t from, u
     if (from < to) d[from] = (uint16_t)v;
 }
 
-
-/* the common mode's rows as lines: PAL8 on the frame palette, doubled or
- * (the hi-res mode) 1:1 */
-static void __not_in_flash_func(rows_as_lines)(uint32_t row, uint32_t sub, frank_line_t *out) {
-    (void)sub;
-    out->px = row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
-    out->w = (uint16_t)mode_w;
-    out->fmt = FRANK_PX_PAL8;
-    out->xscale = hires ? 1 : 2;
-}
 
 static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *line) {
     static frank_line_t last;
@@ -1041,92 +1059,421 @@ static bool backend_mode(int w, int h) {
            (!FRANK_VIDEO_NO_HIRES && FRANK_VIDEO_PAIRS && w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H);
 }
 
-/* ---- the catalogue on HSTX ---- */
-static frank_timing_t base_timing;   /* the row as asked for, before the fit */
-
-static void set_window_now(const frank_window_t *w) {
-    window_next = *w;
-    if (window_next.yscale == 0) window_next.yscale = 1;
-    if (!started) {
-        window = window_next;
-        fill_border();
-        return;
-    }
-    win_pending = true;
-    /* taken at the next vertical blank; an output that has stopped (a mode
-     * the line IRQ cannot keep up with) must not hang the caller */
-    const absolute_time_t until = make_timeout_time_ms(100);
-    while (win_pending && !time_reached(until)) tight_loop_contents();
-    if (win_pending) {
-        window = window_next;
-        fill_border();
-        win_pending = false;
-    }
+/* ---- the catalogue on HSTX: the hooks of the shared block below ---- */
+#define BE_VB FRANK_VB_HSTX
+static bool be_set_timing(const frank_timing_t *m) {
+    if (m->h_active > 2 * LINE_W) return false;
+    return psxv_set_timing(m);
 }
-
-static bool set_timing(const frank_timing_t *t, int id) {
-    frank_timing_t m = *t;
-    if (fit_ns) frank_timing_fit(&m, fit_ns);   /* the 50 and 75 Hz rows; the rest unchanged */
-    if (m.h_active > 2 * LINE_W) return false;
-    if (!psxv_set_timing(&m)) return false;
-    base_timing = *t;
-    cur_timing = m;
-    cur_mode_id = id;
-    frank_window_t whole;
-    window_whole(&whole);
-    if (id != FRANK_MODE_640x480_60 || builder) {
-        engage_builder();
-        /* straight in: the output restarts from a blank frame top */
-        window = window_next = whole;
-        win_pending = false;
-        fill_border();
-    } else {
-        window = window_next = whole;
-    }
-    return true;
-}
-
-static unsigned sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
-
-bool frank_video_select_mode(int m) {
-    frank_timing_t t;
-    if (!frank_video_timing(m, FRANK_VB_HSTX, sys_mhz(), &t)) return false;
-    return set_timing(&t, m);
-}
-bool frank_video_set_timing(const frank_timing_t *t) { return t && set_timing(t, FRANK_MODE_NONE); }
-void frank_video_fit_frame(uint32_t frame_ns) {
-    fit_ns = frame_ns;
-    if ((cur_timing.hz == 50 || cur_timing.hz == 75) && cur_timing.v_active) {
-        frank_timing_t m = base_timing;
-        if (frame_ns) frank_timing_fit(&m, frame_ns);
-        if (memcmp(&m, &cur_timing, sizeof m) != 0 && psxv_set_timing(&m)) cur_timing = m;
-    }
-}
-void frank_video_set_aspect_16_9(bool wide) { psxv_set_aspect(wide ? 2 : 1); }
-void frank_video_set_window(const frank_window_t *w) {
-    frank_window_t whole;
-    if (!w) {
-        window_whole(&whole);
-        w = &whole;
-    }
-    engage_builder();
-    set_window_now(w);
-}
-uint32_t frank_video_formats(void) {
-    return 1u << FRANK_PX_PAL8 | 1u << FRANK_PX_PAL4 | 1u << FRANK_PX_RGB444 | 1u << FRANK_PX_RGB555;
-}
-bool frank_video_set_line_callback(frank_video_line_fn fn) {
-    line_fn = fn;
-    engage_builder();
-    return true;
-}
-uint32_t __not_in_flash_func(frank_video_lines)(void) { return psxv_lines() - (uint32_t)window.y; }
-uint32_t frank_video_late_lines(void) { return psxv_late; }
-bool frank_hdmi_audio_rate(uint32_t hz) {
+static bool be_builder(void) { return builder; }
+static void be_engage(void) { engage_builder(); }
+static void be_window_applied(void) { fill_border(); }
+static void be_set_aspect(bool wide) { psxv_set_aspect(wide ? 2 : 1); }
+static bool be_audio_rate(uint32_t hz) {
     if (hz != 32000 && hz != 44100 && hz != 48000) return false;
     psxv_set_audio_sample_rate(hz);
     return true;
 }
+static uint32_t __not_in_flash_func(be_lines)(void) { return psxv_lines(); }
+static uint32_t be_late(void) { return psxv_late; }
+static uint32_t be_stalls(void) { return 0; }
+static uint32_t be_build_us(void) { return 0; }   /* the line IRQ builds: not counted */
+static uint32_t be_formats(void) {
+    return 1u << FRANK_PX_PAL8 | 1u << FRANK_PX_PAL4 | 1u << FRANK_PX_RGB444 | 1u << FRANK_PX_RGB555;
+}
+static bool be_pump(void) { return false; }
+static bool be_snap(bool on) {
+    (void)on;
+    return false;   /* the expander makes the characters: nothing to snap */
+}
+static void *be_spare(uint32_t size) {
+    (void)size;
+    return NULL;
+}
+
+#elif FRANK_VIDEO_HDMI_LUT
+/* ================= PIO by lookup: hdmi_lut, lines of entry numbers ================= */
+/* The lines are composed here, on the video core, LEAD ahead of the DMA
+ * (hdmi_lut_pump from frank_video_pump): the blanking from the row, the
+ * island's packet (the fixed ones in the back porch, the audio ones as the
+ * samples come due, null else), then the picture through the line callback
+ * and tmds_lut.h's encoder. What the firmware asks for while the output runs
+ * (a palette, a window, the aspect, DVI, the rate, the snap) is taken at the
+ * top of the next frame, by the builder; another row stops and restarts the
+ * output from the pump. */
+#define FRANK_VIDEO_IS_LUT 1
+#define TL_FN static __attribute__((noinline, section(".time_critical.tmds_lut")))   /* the kernels in SRAM */
+#include "hdmi_lut.h"
+#include "hstx_packet.h"
+
+extern uint16_t hstx_ter_c4[16];
+extern uint8_t hstx_bch_table[256];
+
+static tl_t tl;
+static uint32_t tab_r[16][4], tab_gb[256][4];
+#if TL_PAIRS
+static uint32_t tab_mix[3][16][16][4];
+#define TAB_MIX tab_mix
+#else
+#define TAB_MIX NULL
+#endif
+static uint32_t v_total, v_fp, v_sync_end, v_blank;   /* the row's lines */
+static bool dvi_now, dvi_req, snap_on;
+static volatile bool snap_pending, pk_pending;
+static int avi_aspect;                                /* 0 none, 1 4:3, 2 16:9 */
+static uint32_t audio_hz = 44100, spl_fp, audio_acc;  /* samples a line, 16.16 */
+static uint32_t iec_frame;                            /* the IEC 60958 block: 0..191 */
+static uint8_t audio_nib[32][3];
+static uint32_t video_core = ~0u;
+static frank_timing_t reconf_t;                       /* another row, for the pump */
+static volatile bool reconf_pending;
+
+static void build_tables(void) {
+    tmds_build_tables(tab_r, tab_gb, snap_on);
+#if TL_PAIRS
+    tmds_build_mixed(tab_mix, snap_on);
+#endif
+}
+
+/* ---- the packets that never change: NULL, ACR, AVI, VSI, AIF ---- */
+static uint8_t bch(const uint8_t *p, int n) {
+    uint8_t v = hstx_bch_table[p[0]];
+    for (int i = 1; i < n; i++) v = hstx_bch_table[p[i] ^ v];
+    return v;
+}
+
+static void packet_fixed(int id, const hstx_packet_t *p) {
+    uint8_t nib[32][3];
+    for (int vs = 0; vs < 2; vs++) {
+        tl_packet_nibbles(nib, p->header, p->subpacket, tl_sync(&tl, vs != 0));
+        tl_packet_fixed(&tl, id, vs != 0, nib);
+    }
+}
+
+static void build_packets(const frank_timing_t *tm) {
+    hstx_packet_t p;
+    hstx_packet_set_null(&p);
+    packet_fixed(TL_PK_NULL, &p);
+    /* ACR: N by the rate (HDMI 7.2), CTS = f_TMDS x N / (128 fs) */
+    const uint32_t n = audio_hz == 32000 ? 4096 : audio_hz == 48000 ? 6144 : 6272;
+    hstx_packet_set_acr(&p, n, (uint32_t)((uint64_t)tm->pixel_hz * n / (128u * audio_hz)));
+    packet_fixed(TL_PK_ACR, &p);
+    /* AVI: the row's VIC; 576p's 17 is 18 at 16:9 */
+    uint8_t vic = tm->vic;
+    if (vic == 17 && avi_aspect == 2) vic = 18;
+    hstx_packet_set_avi_infoframe_aspect(&p, vic, 0, (uint8_t)avi_aspect);
+    packet_fixed(TL_PK_AVI, &p);
+    /* the HDMI vendor-specific InfoFrame: IEEE OUI 0x000C03, no 3D, no 4K */
+    hstx_packet_init(&p);
+    p.header[0] = 0x81;
+    p.header[1] = 0x01;
+    p.header[2] = 0x05;
+    p.header[3] = bch(p.header, 3);
+    p.subpacket[0][1] = 0x03;
+    p.subpacket[0][2] = 0x0C;
+    p.subpacket[0][0] = (uint8_t)(256u - ((0x81u + 0x01u + 0x05u + 0x03u + 0x0Cu) & 0xffu));
+    for (int j = 0; j < 4; j++) p.subpacket[j][7] = bch(p.subpacket[j], 7);
+    packet_fixed(TL_PK_VSI, &p);
+    hstx_packet_set_audio_infoframe(&p, audio_hz, 2, 16);
+    packet_fixed(TL_PK_AIF, &p);
+    spl_fp = (uint32_t)((uint64_t)audio_hz * frank_timing_h_total(tm) * 65536u / tm->pixel_hz);
+}
+
+/* an audio sample packet: four frames from the ring, 16 bits in 24, IEC
+ * 60958 channel status (consumer, copy permitted, the rate, 16-bit words) */
+static void __not_in_flash_func(audio_packet)(uint8_t nib[32][3], bool vsync) {
+    uint8_t hdr[4], sp[4][8];
+    const uint32_t rate_code = audio_hz == 48000 ? 0x02 : audio_hz == 32000 ? 0x03 : 0x00;
+    uint32_t f = iec_frame;
+    hdr[0] = 0x02;
+    hdr[1] = 0x0F;   /* layout 0, four samples */
+    uint32_t b = 0;
+    for (int s = 0; s < 4; s++) {
+        const uint32_t fr = ring_take();
+        const uint32_t l = fr & 0xffffu, r = fr >> 16;
+        if (f == 0) b |= 1u << s;
+        const bool cs = f == 2 || (f >= 24 && f < 32 && ((rate_code >> (f - 24)) & 1)) || f == 33;
+        uint8_t *d = sp[s];
+        d[0] = 0;
+        d[1] = (uint8_t)l;
+        d[2] = (uint8_t)(l >> 8);
+        d[3] = 0;
+        d[4] = (uint8_t)r;
+        d[5] = (uint8_t)(r >> 8);
+        uint32_t pl = l ^ l >> 8, pr = r ^ r >> 8;   /* the 16-bit parities (no libgcc call from flash) */
+        pl ^= pl >> 4; pl ^= pl >> 2; pl = (pl ^ pl >> 1) & 1;
+        pr ^= pr >> 4; pr ^= pr >> 2; pr = (pr ^ pr >> 1) & 1;
+        d[6] = (uint8_t)((pl << 3 | pr << 7) ^ (cs ? 0xCCu : 0u));
+        d[7] = bch(d, 7);
+        if (++f == 192) f = 0;
+    }
+    iec_frame = f;
+    hdr[2] = (uint8_t)(b << 4);
+    hdr[3] = bch(hdr, 3);
+    tl_packet_nibbles(nib, hdr, sp, tl_sync(&tl, vsync));
+}
+
+/* ---- the builder ---- */
+static void apply_window(const frank_window_t *w) {
+    window = *w;
+    tl_window(&tl, &window);
+    tl_set_border(&tl, window.border);
+}
+
+/* the row into the hardware and the layout; the output stopped if it ran */
+static bool apply_timing(const frank_timing_t *t) {
+    if (!hdmi_lut_configure(t)) return false;
+    v_total = frank_timing_v_total(t);
+    v_fp = t->v_fp;
+    v_sync_end = (uint32_t)t->v_fp + t->v_sync;
+    v_blank = v_total - t->v_active;
+    tl_layout(&tl, t);
+    tl_fixed(&tl, t->hsync_neg != 0, t->vsync_neg != 0, hstx_ter_c4);
+    return true;
+}
+
+/* line LEAD of a frame: the DMA is on line 0, the front porch, nothing of
+ * the picture or the border on the wire */
+static void __not_in_flash_func(frame_top)(void) {
+    if (pal_pending) {
+        memcpy(pal12, pal12_next, sizeof pal12);
+        pal_pending = false;
+#if !TL_PER_LINE
+        tl_reset(&tl);   /* the keys are indices into it */
+#endif
+    }
+    if (win_pending) {
+        apply_window(&window_next);
+        win_pending = false;
+    }
+    if (snap_pending) {
+        build_tables();
+        tl_reset(&tl);
+        tl_set_border(&tl, window.border);
+        snap_pending = false;
+    }
+    if (pk_pending) {
+        build_packets(&cur_timing);
+        pk_pending = false;
+    }
+    dvi_now = dvi_req;
+}
+
+static void __not_in_flash_func(island)(uint16_t *it, uint32_t v, bool vsync, uint32_t slot) {
+    int id = -1;
+    if (v >= v_sync_end && v < v_blank) {   /* the back porch: the fixed packets */
+        const uint32_t i = v - v_sync_end;
+        if (i < 4) id = (int)i + 1;        /* ACR, AVI, VSI, AIF */
+        else if ((i & 3) == 0) id = TL_PK_ACR;
+    }
+    audio_acc += spl_fp;
+    if (id < 0 && audio_acc >= 4u << 16) {
+        audio_acc -= 4u << 16;
+        audio_packet(audio_nib, vsync);
+        if (!dvi_now) tl_island_audio(&tl, it, (int)slot, audio_nib);
+        return;
+    }
+    if (!dvi_now) tl_island_fixed(&tl, it, id < 0 ? TL_PK_NULL : id, vsync);
+}
+
+static void __not_in_flash_func(picture)(uint32_t l, uint32_t y, uint16_t *it, uint32_t slot) {
+    static frank_line_t last;
+    static uint32_t last_line = ~0u, last_row;
+    const frank_window_t *w = &window;
+    if (l == 0) last_line = ~0u;
+    if ((int)y < w->y || (int)y >= w->y + w->h || !w->yscale) {
+        tl_active_border(&tl, it, false);
+        last_line = ~0u;
+        return;
+    }
+    const uint32_t rel = y - (uint32_t)w->y;
+    const uint32_t row = (uint32_t)w->src_y + rel / w->yscale, sub = rel % w->yscale;
+    frank_line_t ln;
+    ln.px = NULL;
+    ln.pal = ln.pal_odd = NULL;
+    ln.w = 0;
+    ln.fmt = FRANK_PX_PAL8;
+    ln.xscale = 2;
+    ln.flags = 0;
+    if (line_fn) line_fn(row, sub, &ln);
+    else rows_as_lines(row, sub, &ln);
+    if (!ln.px || !ln.w || !ln.xscale) {
+        tl_active_border(&tl, it, false);
+        last_line = ~0u;
+        return;
+    }
+    /* a row's next output line, the same: the numbers of the line before
+     * (its page outlives this line with four pages and more) */
+    if (TL_PAGES != 3 && l == last_line + 1 && row == last_row && ln.px == last.px && ln.pal == last.pal &&
+        ln.w == last.w && ln.fmt == last.fmt && ln.xscale == last.xscale && ln.flags == last.flags) {
+        const uint16_t *prev = hdmi_lut_items((slot + 3) & 3);
+        memcpy(it + tl.L.blank, prev + tl.L.blank, (size_t)(tl.L.line - tl.L.blank) * 2);
+        last_line = l;
+        return;
+    }
+    tl_active_border(&tl, it, true);
+    if (!tl_active(&tl, it, (int)(l % TL_PAGES), &ln, pal12)) tl_active_border(&tl, it, false);
+    last = ln;
+    last_line = l;
+    last_row = row;
+}
+
+static void __not_in_flash_func(build_line)(uint32_t l, uint32_t v, uint16_t *it, uint32_t slot) {
+    if (l == 0) audio_acc = 0;
+    if (v == HDMI_LUT_LEAD) frame_top();
+    const bool vsync = v >= v_fp && v < v_sync_end;
+    const bool active = v >= v_blank;
+    tl_blank(&tl, it, vsync, active, dvi_now);
+    island(it, v, vsync, slot);
+    if (!active) tl_active_blank(&tl, it, vsync);
+    else picture(l, v - v_blank, it, slot);
+}
+
+/* another row while the output runs: from the pump, on the video core */
+static void do_reconf(void) {
+    apply_timing(&reconf_t);
+    frank_window_t whole;
+    memset(&whole, 0, sizeof whole);
+    whole.w = (int16_t)reconf_t.h_active;
+    whole.h = (int16_t)reconf_t.v_active;
+    whole.yscale = 2;
+    apply_window(&whole);
+    build_packets(&reconf_t);
+    reconf_pending = false;
+    if (started) hdmi_lut_start();
+}
+
+static void cmd_video(const char *args) {
+    (void)args;
+    const frank_timing_t *t = &cur_timing;
+    /* the builds since the last print (the counters themselves run on: frank_video_build_us) */
+    static uint32_t builds_seen, build_us_seen;
+    const uint32_t builds = hdmi_lut_builds - builds_seen, build_us = hdmi_lut_build_us - build_us_seen;
+    builds_seen += builds;
+    build_us_seen += build_us;
+    printf("video: lut %s (%ux%u, %u lines, %lu.%03lu Hz), frame %lu, late %lu, stalls %lu, line IRQ %lu us at most, the build %lu (%lu.%lu on average over %lu), pages %d%s%s\n",
+           frank_mode_name(cur_mode_id), t->h_active, t->v_active, frank_timing_v_total(t),
+           (unsigned long)frank_timing_refresh_mhz(t) / 1000, (unsigned long)frank_timing_refresh_mhz(t) % 1000,
+           (unsigned long)hdmi_lut_frames, (unsigned long)hdmi_lut_late, (unsigned long)hdmi_lut_stalls,
+           (unsigned long)hdmi_lut_irq_max_us, (unsigned long)hdmi_lut_build_max_us,
+           (unsigned long)(builds ? build_us / builds : 0), (unsigned long)(builds ? build_us * 10 / builds % 10 : 0),
+           (unsigned long)builds, TL_PAGES, TL_DIRECT ? ", direct" : "", TL_PAIRS ? ", pairs" : "");
+    hdmi_lut_irq_max_us = 0;
+    hdmi_lut_build_max_us = 0;
+}
+
+void frank_video_init(void) {
+    extern void frank_console_add(const char *name, void (*fn)(const char *), const char *help);
+    frank_console_add("video", cmd_video, "the HDMI counters: frames, late lines, stalls, the line IRQ's and the build's time");
+    catalogue_init(FRANK_VB_PIO_LUT);
+    build_tables();
+    tl_init(&tl, hdmi_lut_window, tab_r, tab_gb, TAB_MIX, hstx_ter_c4);
+    hdmi_lut_init(build_line);
+    if (!apply_timing(&cur_timing)) panic("frank-sdk video: the LUT cannot make %s here", frank_mode_name(cur_mode_id));
+    apply_window(&window);
+    build_packets(&cur_timing);
+    dvi_req = dvi_now = FRANK_VIDEO_DVI;
+}
+
+void frank_video_set_vsync_callback(void (*fn)(void)) { hdmi_lut_set_vsync_callback(fn); }
+
+void frank_video_set_palette(const uint8_t *rgb, int stride) {
+    while (pal_pending) tight_loop_contents();
+    for (int i = 0; i < 256; i++) {
+        const uint8_t *c = rgb + i * stride;
+        pal12_next[i] = (uint16_t)((c[0] >> 4) << 8 | (c[1] >> 4) << 4 | (c[2] >> 4));   /* 0x0RGB */
+    }
+    if (!started) {
+        memcpy(pal12, pal12_next, sizeof pal12);
+#if !TL_PER_LINE
+        tl_reset(&tl);
+#endif
+        return;
+    }
+    pal_pending = true;
+}
+
+void frank_video_set_dvi(bool dvi) {
+    dvi_req = dvi || FRANK_VIDEO_DVI || dvi_forced;
+    if (!started) dvi_now = dvi_req;
+}
+void frank_video_start(void) {
+    started = true;
+    video_core = get_core_num();
+    hdmi_lut_start();
+}
+uint32_t frank_video_frame_count(void) { return hdmi_lut_frames; }
+const char *frank_video_backend(void) { return "lut"; }
+static bool backend_mode(int w, int h) {
+    if (!((w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) || (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H)))
+        return false;
+    frank_window_t ww;   /* the common mode's window: 640x480 at x1 or 320x240 at x2 */
+    window_whole(&ww);
+    ww.yscale = (uint8_t)(w == FRANK_VIDEO_HIRES_W ? 1 : 2);
+    set_window_now(&ww);
+    return true;
+}
+
+/* ---- the catalogue on the LUT: the hooks of the shared block below ---- */
+#define BE_VB FRANK_VB_PIO_LUT
+static bool be_set_timing(const frank_timing_t *m) {
+    if (!hdmi_lut_can(m)) return false;
+    if (!started) {
+        if (!apply_timing(m)) return false;
+        build_packets(m);
+        return true;
+    }
+    reconf_t = *m;
+    if (video_core == get_core_num()) {
+        do_reconf();
+        return true;
+    }
+    reconf_pending = true;
+    const absolute_time_t until = make_timeout_time_ms(100);
+    while (reconf_pending && !time_reached(until)) tight_loop_contents();
+    return true;   /* the pump takes it; a stopped video core cannot be helped here */
+}
+static bool be_builder(void) { return true; }
+static void be_engage(void) {}
+static void be_window_applied(void) {
+    tl_window(&tl, &window);
+    tl_set_border(&tl, window.border);
+}
+static void be_set_aspect(bool wide) {
+    avi_aspect = wide ? 2 : 1;
+    if (started) pk_pending = true;
+    else build_packets(&cur_timing);
+}
+static bool be_audio_rate(uint32_t hz) {
+    if (hz != 32000 && hz != 44100 && hz != 48000) return false;
+    audio_hz = hz;
+    if (started) pk_pending = true;
+    else build_packets(&cur_timing);
+    return true;
+}
+static uint32_t __not_in_flash_func(be_lines)(void) { return hdmi_lut_lines() + cur_timing.v_active; }
+static uint32_t be_late(void) { return hdmi_lut_late; }
+static uint32_t be_stalls(void) { return hdmi_lut_stalls; }
+static uint32_t be_build_us(void) { return hdmi_lut_build_us; }
+static uint32_t be_formats(void) {
+    return 1u << FRANK_PX_PAL8 | 1u << FRANK_PX_PAL4 | (TL_DIRECT ? 1u << FRANK_PX_RGB444 | 1u << FRANK_PX_RGB555 : 0u);
+}
+static bool __not_in_flash_func(be_pump)(void) {
+    if (reconf_pending) do_reconf();
+    return hdmi_lut_pump();
+}
+static bool be_snap(bool on) {
+    if (on == snap_on) return true;
+    snap_on = on;
+    if (started) snap_pending = true;
+    else {
+        build_tables();
+        tl_reset(&tl);
+        tl_set_border(&tl, window.border);
+    }
+    return true;
+}
+static void *be_spare(uint32_t size) { return hdmi_lut_spare(size); }
 
 #elif FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
 /* ================= PIO: hdmi_pio, 320 8-bit pixels doubled ================= */
@@ -1227,7 +1574,90 @@ void frank_video_force_dvi(void) {
 }
 bool frank_video_dvi_forced(void) { return dvi_forced || FRANK_VIDEO_DVI; }
 
-#ifndef FRANK_VIDEO_IS_HSTX
+#if FRANK_VIDEO_LINES
+/* ---- the catalogue on the back-ends that take lines: HSTX and the LUT,
+ * through their be_* hooks above ---- */
+static void set_window_now(const frank_window_t *w) {
+    window_next = *w;
+    if (window_next.yscale == 0) window_next.yscale = 1;
+    if (!started) {
+        window = window_next;
+        be_window_applied();
+        return;
+    }
+    win_pending = true;
+    /* taken at the next vertical blank; an output that has stopped (a mode
+     * the line IRQ cannot keep up with) must not hang the caller */
+    const absolute_time_t until = make_timeout_time_ms(100);
+    while (win_pending && !time_reached(until)) tight_loop_contents();
+    if (win_pending) {
+        window = window_next;
+        be_window_applied();
+        win_pending = false;
+    }
+}
+
+static bool set_timing(const frank_timing_t *t, int id) {
+    frank_timing_t m = *t;
+    if (fit_ns) frank_timing_fit(&m, fit_ns);   /* the 50 and 75 Hz rows; the rest unchanged */
+    if (!be_set_timing(&m)) return false;
+    base_timing = *t;
+    cur_timing = m;
+    cur_mode_id = id;
+    frank_window_t whole;
+    window_whole(&whole);
+    if (id != FRANK_MODE_640x480_60 || be_builder()) {
+        be_engage();
+        /* straight in: the output restarts from a blank frame top */
+        window = window_next = whole;
+        win_pending = false;
+        be_window_applied();
+    } else {
+        window = window_next = whole;
+    }
+    return true;
+}
+
+bool frank_video_select_mode(int m) {
+    frank_timing_t t;
+    if (!frank_video_timing(m, BE_VB, sys_mhz(), &t)) return false;
+    return set_timing(&t, m);
+}
+bool frank_video_set_timing(const frank_timing_t *t) { return t && set_timing(t, FRANK_MODE_NONE); }
+void frank_video_fit_frame(uint32_t frame_ns) {
+    fit_ns = frame_ns;
+    if ((cur_timing.hz == 50 || cur_timing.hz == 75) && cur_timing.v_active) {
+        frank_timing_t m = base_timing;
+        if (frame_ns) frank_timing_fit(&m, frame_ns);
+        if (memcmp(&m, &cur_timing, sizeof m) != 0 && be_set_timing(&m)) cur_timing = m;
+    }
+}
+void frank_video_set_aspect_16_9(bool wide) { be_set_aspect(wide); }
+void frank_video_set_window(const frank_window_t *w) {
+    frank_window_t whole;
+    if (!w) {
+        window_whole(&whole);
+        w = &whole;
+    }
+    be_engage();
+    set_window_now(w);
+}
+uint32_t frank_video_formats(void) { return be_formats(); }
+bool frank_video_set_line_callback(frank_video_line_fn fn) {
+    line_fn = fn;
+    be_engage();
+    return true;
+}
+uint32_t __not_in_flash_func(frank_video_lines)(void) { return be_lines() - (uint32_t)window.y; }
+uint32_t frank_video_late_lines(void) { return be_late(); }
+uint32_t frank_video_stalled_lines(void) { return be_stalls(); }
+uint32_t frank_video_build_us(void) { return be_build_us(); }
+bool frank_hdmi_audio_rate(uint32_t hz) { return be_audio_rate(hz); }
+bool __not_in_flash_func(frank_video_pump)(void) { return be_pump(); }
+bool frank_video_set_colour_snap(bool on) { return be_snap(on); }
+void *frank_video_spare(uint32_t size) { return be_spare(size); }
+
+#else
 /* ---- the catalogue on the single-mode back-ends: their one mode, no lines ---- */
 bool frank_video_select_mode(int m) { return m == FRANK_MODE_640x480_60; }
 bool frank_video_set_timing(const frank_timing_t *t) {
@@ -1244,6 +1674,8 @@ bool frank_video_set_line_callback(frank_video_line_fn fn) {
 }
 uint32_t frank_video_lines(void) { return frank_video_frame_count() * frank_video_frame_lines(); }
 uint32_t frank_video_late_lines(void) { return 0; }
+uint32_t frank_video_stalled_lines(void) { return 0; }
+uint32_t frank_video_build_us(void) { return 0; }
 bool frank_hdmi_audio_rate(uint32_t hz) {
 #if FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
     return hz == 44100;   /* hdmi_pio's one rate */
@@ -1251,6 +1683,15 @@ bool frank_hdmi_audio_rate(uint32_t hz) {
     (void)hz;
     return false;   /* no sound over this output */
 #endif
+}
+bool frank_video_pump(void) { return false; }   /* the line IRQ builds */
+bool frank_video_set_colour_snap(bool on) {
+    (void)on;
+    return false;
+}
+void *frank_video_spare(uint32_t size) {
+    (void)size;
+    return NULL;
 }
 #endif
 
@@ -1308,6 +1749,7 @@ void __attribute__((noreturn)) __not_in_flash_func(frank_video_run)(void (*idle)
     frank_video_start();
 #endif
     for (;;) {
+        if (frank_video_pump()) continue;   /* the LUT: a line built, ahead of the beam */
         if (idle) idle();
         else tight_loop_contents();
     }
