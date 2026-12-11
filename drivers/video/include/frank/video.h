@@ -177,6 +177,9 @@ unsigned frank_hdmi_audio_write(const uint32_t *frames, unsigned n);
 unsigned frank_hdmi_audio_free(void);
 /* frames the HDMI output has taken so far (its real rate: 44100 a second) */
 uint32_t frank_hdmi_audio_consumed(void);
+/* frames the output wanted and the ring did not hold (silence went out):
+ * the firmware's feed fell behind by more than the ring (a PERF counter) */
+uint32_t frank_hdmi_audio_starved(void);
 /* 32000, 44100 (the default) or 48000: the rate the islands announce and the
  * ring plays at, before start or at a mode change. HSTX only today: false
  * where the back-end keeps 44.1 (hdmi_pio) or has no sound (murm, VGA). */

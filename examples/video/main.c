@@ -439,6 +439,7 @@ static void cmd_aspect(const char *a) {
 static void cmd_hz(const char *a) {
     (void)a;
     const uint32_t l0 = frank_video_lines(), f0 = frank_video_frame_count(), t0 = time_us_32();
+    const uint32_t a0 = frank_hdmi_audio_consumed();
     while (time_us_32() - t0 < 2000000u) {
         frank_watchdog_feed();
 #if VIDEO_TEST_AUDIO
@@ -448,12 +449,17 @@ static void cmd_hz(const char *a) {
     const uint32_t t = time_us_32() - t0;
     const uint64_t lines = (uint64_t)(frank_video_lines() - l0) * 1000000u;
     const uint64_t frames = (uint64_t)(frank_video_frame_count() - f0) * 1000000u;
+    const uint64_t audio = (uint64_t)(frank_hdmi_audio_consumed() - a0) * 1000000u;
     const uint32_t vt = frank_timing_v_total(frank_video_cur_timing());
     const uint32_t lps = (uint32_t)(lines / t);                       /* lines/s */
     const uint32_t hz1000 = vt ? (uint32_t)(lines * 1000u / t / vt) : 0;
     printf("hz: %lu lines/s, %lu.%03lu Hz by lines (%u a frame), %lu.%02lu frames/s, late %lu\n", (unsigned long)lps,
            (unsigned long)hz1000 / 1000, (unsigned long)hz1000 % 1000, vt, (unsigned long)(frames / t),
            (unsigned long)(frames * 100 / t % 100), (unsigned long)frank_video_late_lines());
+    /* the sink plays at the rate the ACR announces: fewer frames a second
+     * than that drain its FIFO (a dropout every so often) */
+    printf("audio: %lu frames/s to the sink (44100 announced), starved %lu\n",
+           (unsigned long)(audio / t), (unsigned long)frank_hdmi_audio_starved());
 }
 
 static volatile unsigned cycle_s;

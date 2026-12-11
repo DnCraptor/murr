@@ -35,10 +35,11 @@ static bool dvi_forced;
  * else this one */
 uint32_t frank_audio_ring_mem[FRANK_HDMI_AUDIO_RING] __attribute__((weak));
 #define ring frank_audio_ring_mem
-static volatile uint32_t ring_w, ring_r;
+static volatile uint32_t ring_w, ring_r, ring_dry;
 
 /* in SRAM: a firmware's mixer calls them from its loop on the video core */
 uint32_t __not_in_flash_func(frank_hdmi_audio_consumed)(void) { return ring_r; }
+uint32_t __not_in_flash_func(frank_hdmi_audio_starved)(void) { return ring_dry; }
 
 unsigned __not_in_flash_func(frank_hdmi_audio_free)(void) {
     return FRANK_HDMI_AUDIO_RING - (ring_w - ring_r);
@@ -57,7 +58,10 @@ unsigned __not_in_flash_func(frank_hdmi_audio_write)(const uint32_t *frames, uns
 /* the next frame, silence when the ring ran dry */
 static inline uint32_t __not_in_flash_func(ring_take)(void) {
     uint32_t r = ring_r;
-    if (r == ring_w) return 0;
+    if (r == ring_w) {
+        ring_dry++;
+        return 0;
+    }
     uint32_t f = ring[r & (FRANK_HDMI_AUDIO_RING - 1)];
     ring_r = r + 1;
     return f;
@@ -1177,6 +1181,7 @@ static void build_packets(const frank_timing_t *tm) {
     hstx_packet_set_audio_infoframe(&p, audio_hz, 2, 16);
     packet_fixed(TL_PK_AIF, &p);
     spl_fp = (uint32_t)((uint64_t)audio_hz * frank_timing_h_total(tm) * 65536u / tm->pixel_hz);
+    audio_acc = 0;   /* a new rate or row: the credit of the old one is void */
 }
 
 /* an audio sample packet: four frames from the ring, 16 bits in 24, IEC
@@ -1319,7 +1324,9 @@ static void __not_in_flash_func(picture)(uint32_t l, uint32_t y, uint16_t *it, u
 }
 
 static void __not_in_flash_func(build_line)(uint32_t l, uint32_t v, uint16_t *it, uint32_t slot) {
-    if (l == 0) audio_acc = 0;
+    /* audio_acc runs across frames: a reset at line 0 threw away what it held
+     * (up to four frames a frame: 956 of 960 at 50 Hz, 0.4 % under the ACR's
+     * rate; the sink's FIFO ran dry every so often: a rare dropout) */
     if (v == HDMI_LUT_LEAD) frame_top();
     const bool vsync = v >= v_fp && v < v_sync_end;
     const bool active = v >= v_blank;
