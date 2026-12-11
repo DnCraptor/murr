@@ -19,8 +19,9 @@
  *     632 / 633 lines (48.8 Hz) drop on another: the 720-wide rows are 832
  *     pixels, the island inside the 64-pixel hsync;
  *   - 800x600 at 540 MHz on HSTX runs clk_hstx = 540 / 3, an odd divider
- *     with an uneven duty (no DC50 bit on that generator), unsettled on the
- *     bench (docs/migrations/video-v2.md, open decision 2): the rows stay.
+ *     with an uneven duty (no DC50 bit on that generator): clean on m2p2
+ *     2026-12-11, as is 25.2 MHz at 378 (also / 3), in every line format
+ *     (docs/migrations/video-v2.md, open decision 2).
  */
 #include "frank/video.h"
 

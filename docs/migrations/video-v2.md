@@ -17,13 +17,23 @@ heap, `FRANK_CONSOLE none`), with its two linker fragments through
 `frank_linker_fragments()`, an 8 KB main stack and core 1's 4 KB in SCRATCH_Y
 (`FRANK_CORE1_STACK_SECTION`), `frank_watchdog_stop()` after `frank_boot_ok()`; it
 builds for MURM2, PICO_PC and PICO_DV, bench-verified on m2p2 the same day. Phase 2's first
-series (2026-12-11, awaiting the bench): `examples/video` is the test card (`~C mode~`
-lists the catalogue at the running clock, `fmt pal8 / pal4 / rgb444 / rgb555`, `dim`,
-`fit`, `aspect`, `hz` measured from `frank_video_lines()`, `cycle`), and
-`cmake -DFRANK_CPU_MHZ=378 / 540 -DFRANK_VREG=...` now reaches the compiler, so one source
-builds the 378 / 504 / 540 images. Not yet: the big modes (x1.5 / x3 / x4 scales, lines
-wider than 800, the 75 / 90 Hz rows, VICs 18 / 30 / 15) and the host test rows for them,
-which follow the bench round; the 630 MHz twins (no such clock in the SDK's rules, deferred);
+series (2026-12-11): `examples/video` is the test card (`~C mode~` lists the catalogue
+at the running clock, `fmt pal8 / pal4 / rgb444 / rgb555`, `dim`, `fit`, `aspect`, `hz`
+measured from `frank_video_lines()`, `cycle`), and `cmake -DFRANK_CPU_MHZ=378 / 540
+-DFRANK_VREG=...` now reaches the compiler, so one source builds the 378 / 504 / 540
+images. **Bench-verified on m2p2 the same day, the card driven over its console at 378,
+504 and 540 MHz (540 on a second Pico 2, RP2350B, VREG 1.80: the first did not hold that
+clock):** every catalogue row of each clock locks the owner's monitor with the picture
+right in PAL8, PAL4, RGB444 and RGB555 and the scanlines at 3/4 and 1/2, `late` 0, no
+FIFO underrun, no resync anywhere; the refresh by lines is the row's (60.000 / 48.835 /
+59.977 / 50.063 / 50.000 / 60.000 / 72.765 at 25.2 and 50.4 MHz; 60.080 / 48.825 /
+59.980 / 50.000 / 49.986 / 60.000 at 27 and 36); the Pentagon fit (`fit 20480000` on
+640x480@50) measures 48.835 Hz at 25.2 MHz (645 lines) and 48.825 at 27 (646). **The
+clk_hstx / 3 verdict: clean** (open decision 2, closed). Not settled: the AVI InfoFrame's
+16:9 flag (the monitor showed nothing on a 4:3 timing; the check moves to the 16:9 rows,
+VIC 18 / 30 / 15, of the second series). Not yet: the big modes (x1.5 / x3 / x4 scales,
+lines wider than 800, the 75 / 90 Hz rows, VICs 18 / 30 / 15) and the host test rows for
+them, which follow now; the 630 MHz twins (no such clock in the SDK's rules, deferred);
 the existing examples' captured frames on every HSTX board. The text below is the proposal as
 written; where the code deviates it says so in `frank/video.h` (the window in output
 pixels with the line's own `xscale`, no `xscale2`).
@@ -282,8 +292,9 @@ A mode has variants for the clock.
   540 / 2, a 1728-px line) while its standard modes at 378 still run clk_hstx 126 =
   378 / 3. pico-amiga runs 800x600 at 540 at 36 MHz (540 / 15, clk_hstx 180 = 540 / 3)
   on HSTX as well as PIO, taken over with the 540 MHz scheme (d3985f6) without a
-  board report at that clock. The table carries both rows marked, and the bench
-  decides whether / 15 stays in the rule: see open decision 2.
+  board report at that clock. **Settled on m2p2, 2026-12-11: / 3 is clean** (both
+  36 MHz rows at 540 and every 25.2 MHz row at 378, all four line formats, on the
+  owner's monitor; open decision 2). / 15 stays in the rule.
 - **PIO HDMI:** 10 PIO cycles a pixel, a divider of a whole or half number >= 1 (2.5 at
   630 for the 25.2 MHz modes: no twins there). The ceiling is 54 MHz at 540.
 - **VGA PIO:** any integer divider (a half at 378 for 63 MHz), and a monitor that
@@ -413,7 +424,7 @@ Notes on the rows:
 | 10, 11 | 252, 504 | HSTX | 50.4 MHz | 1600 x 645 | per machine (pico-amiga: 1600 x 630, 50.0 Hz) |
 | 10, 11 | 540 | HSTX | 54 MHz | 1728 x 640 | per machine |
 | 10, 11 | 504 | PIO | 33.6 MHz | 1056 x 652 | per machine (pico-amiga: 1056 x 636, 50.03 Hz) |
-| 10, 11 | 540 | PIO | 36 MHz | 1152 x 640 | per machine (pico-amiga: 1056 x 682 for 11, on HSTX too: the / 3 question above) |
+| 10, 11 | 540 | PIO | 36 MHz | 1152 x 640 | per machine (pico-amiga: 1056 x 682 for 11, on HSTX too: / 3, clean on m2p2) |
 | 11 | any | VGA | 42 MHz | 1108 x 628 | 60.36 Hz (VESA 800x600@60's line count) |
 | 11 | 540 | VGA | 36 MHz | 1024 x 625 | 56 Hz (VESA 800x600@56; pico-amiga) |
 | 13 | 504 (HSTX also 252) | HSTX, PIO | 50.4 MHz | 1344 x 768 (64-px blanking) | per machine |
@@ -427,7 +438,7 @@ Notes on the rows:
 | 17 | 252, 504 | HSTX | 50.4 MHz | 1344 x 625 | 60.0 Hz |
 | 17 | 378 | HSTX, PIO | 37.8 MHz | 1008 x 625 | 60.0 Hz |
 | 17 | 504 | PIO | 33.6 MHz | 896 x 625 | 60.0 Hz |
-| 17 | 540 | HSTX (the / 3 question), PIO | 36 MHz | 960 x 625 | 60.0 Hz |
+| 17 | 540 | HSTX (/ 3, clean on m2p2), PIO | 36 MHz | 960 x 625 | 60.0 Hz |
 | 18 | 252, 504 | HSTX | 50.4 MHz | 1040 x 666 | 72 Hz (frank-sdk's, frank-react) |
 
 No big mode and no 75 / 90 Hz set at 630 (pico-speccy offers none there either).
@@ -942,8 +953,16 @@ Still open:
      are pico-speccy's HSTX-era numbers), and the cleaner refresh on PIO. For keeping:
      pico-speccy's stated reason and the test that pins the numbers. The SDK's table
      ships the re-timed rows; the legacy rows come in only if the owner wants the flag.
-2. clk_hstx / 3 on HSTX (36 MHz at 540, 25.2 MHz at 378): a bench answer, not a design
-   one; the rows stay marked until it is in.
+2. (Closed 2026-12-11: **clean**.) clk_hstx / 3 on HSTX (36 MHz at 540, 25.2 MHz at
+   378): a bench answer, not a design one. On m2p2 (a Pico 2 with an RP2350B at 540,
+   VREG 1.80; a Pico 2 at 378) the test card's every row at both clocks, 800x600@50 /
+   @60 at 36 MHz and the six standard rows at 25.2, locked the owner's monitor with the
+   picture right in all four line formats and the scanlines, `late` 0, no FIFO underrun,
+   no resync. / 15 stays in the rule and pico-amiga's rows stand. The 2026-09-23
+   artefacts at 378 were therefore not the divider (that firmware's line ISR budget is
+   the candidate left). Not run: the 54 MHz / 2 row beside it (no such row in the
+   catalogue until the big modes) and a capture card's error count (the owner's
+   monitor only); the mechanism below stays as the explanation of what was feared.
    - **The mechanism.** The pixel clock on HSTX is clk_hstx / 5 and clk_hstx is
      clk_sys / 1..4, an integer field. With an odd divider clk_hstx is high for one
      more clk_sys cycle than it is low (/ 3: 2 + 1), there is no DC50 bit on that
