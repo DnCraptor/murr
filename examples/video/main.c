@@ -277,8 +277,8 @@ static void cmd_mode(const char *a) {
     if (!a || !*a) {
         frank_timing_t t;
         for (int m = 0; m < FRANK_MODE_COUNT; m++) {
-            const bool ok = frank_video_timing(m, FRANK_VB_HSTX, sys_mhz(), &t);
-            printf("  %2d: %-11s %s", m, frank_mode_name(m), ok ? "" : "(not at this clock)");
+            const bool ok = frank_video_timing(m, frank_video_vb(), sys_mhz(), &t);
+            printf("  %2d: %-11s %s", m, frank_mode_name(m), ok ? "" : "(not on this back-end at this clock)");
             if (ok) printf("%u x %u, %lu.%03lu Hz, %lu MHz%s", frank_timing_h_total(&t), frank_timing_v_total(&t),
                            (unsigned long)frank_timing_refresh_mhz(&t) / 1000,
                            (unsigned long)frank_timing_refresh_mhz(&t) % 1000, (unsigned long)(t.pixel_hz / 1000000),

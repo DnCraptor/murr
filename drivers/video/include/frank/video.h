@@ -161,7 +161,8 @@ void __attribute__((noreturn)) frank_video_run(void (*idle)(void));
 /* Composite: PAL (625 lines) instead of NTSC (525, the default). Before the start. */
 void frank_video_set_composite_pal(bool pal);
 uint32_t frank_video_frame_count(void);
-const char *frank_video_backend(void);   /* "hstx", "pio", "murm", "vga" or "composite" */
+const char *frank_video_backend(void);   /* "hstx", "lut", "pio", "murm", "vga" or "composite" */
+int frank_video_vb(void);                /* the same as a FRANK_VB_* (frank_video_timing's vb) */
 
 /* ---- HDMI audio: 16-bit stereo at 44.1 kHz (or frank_hdmi_audio_rate's) ---- */
 

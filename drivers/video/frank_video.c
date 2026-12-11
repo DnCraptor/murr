@@ -1661,9 +1661,21 @@ bool frank_hdmi_audio_rate(uint32_t hz) { return be_audio_rate(hz); }
 bool __not_in_flash_func(frank_video_pump)(void) { return be_pump(); }
 bool frank_video_set_colour_snap(bool on) { return be_snap(on); }
 void *frank_video_spare(uint32_t size) { return be_spare(size); }
+int frank_video_vb(void) { return BE_VB; }
 
 #else
 /* ---- the catalogue on the single-mode back-ends: their one mode, no lines ---- */
+int frank_video_vb(void) {
+#if FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
+    return FRANK_VB_PIO;
+#elif FRANK_VIDEO_OUT_COMPOSITE
+    return FRANK_VB_SOFTTV;
+#elif FRANK_VIDEO_OUT_VGA
+    return FRANK_VB_VGA_PIO;
+#else
+    return FRANK_VB_PIO;   /* murm: hdmi_pio's scheme, DVI only */
+#endif
+}
 bool frank_video_select_mode(int m) { return m == FRANK_MODE_640x480_60; }
 bool frank_video_set_timing(const frank_timing_t *t) {
     (void)t;

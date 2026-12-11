@@ -86,7 +86,21 @@ the same day** (`-DVIDEO_LUT=ON`: its PICO_DV setting, 4 pages of 720, PAL8 / PA
 RGB444 x2, the audio ring 512): picture, HDMI sound and the menu as on HSTX, the heap
 11 KB where HSTX leaves 21. **Z0 (Waveshare RP2350-PiZero), the go / no-go, the same
 day:** pico-amiga's ZERO2 image on the LUT, picture, HDMI sound and the menu seen by the
-owner: go. Not yet: DV and M1 on the bench, 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
+owner: go. **The test card on Z0 at 252 the same day** (`examples/video`, the full
+setting): the clock's four LUT rows (640x480@60 / 50, 720x480@60, 720x576@50; the 50 MHz
+rows are HSTX's, the LUT's serializer runs at clk_sys / 10) at x2 / x3 / x4 in every
+format, `late` 0, `stalls` 0, the build 16-17 us on average and 70 at most. **At 252
+the builder is at its edge where every output line is built anew:** x1, x1.5 and the
+scanlines (dim 1 / 2) on the card's 64-colour lines leave 20-30 % of the lines late
+(the build 26-29 us on average against a line of 31.7); at 378 the same set was clean.
+A firmware at 252 keeps x2 without scanlines on busy lines, or takes a persistent page
+(not taken). **A rare audio dropout found and fixed there:** `build_line` zeroed the
+audio credit at line 0 of every frame, up to four frames thrown away a frame (956 of
+960 at 50 Hz, 0.4 % under the ACR's rate: the sink's FIFO ran dry every so often; the
+owner heard it on ZERO2); the credit now runs across frames and the card's `hz`
+reports 44099-44100 frames a second to the sink at 60 and 50 Hz. `frank_hdmi_audio_starved`
+counts the frames the ring did not hold (pico-amiga's PERF starve). Not yet: DV and
+M1 on the bench, 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
 every HSTX board. The text below is the proposal as
