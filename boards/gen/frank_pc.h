@@ -98,6 +98,7 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 // pins and capabilities, named after their path in the YAML
 #define FRANK_HAS_PSRAM 1
 #define FRANK_PSRAM_CS 8
+#define FRANK_PSRAM_CS_RP2350B 47
 #define FRANK_HAS_USB 1
 #define FRANK_USB_NATIVE "host"
 #define FRANK_USB_NATIVE_HOST 1

@@ -335,6 +335,14 @@ void frank_watchdog_feed(void) {
     if (watchdog_on) watchdog_update();
 }
 
+/* a firmware whose long runs (a menu, a disk image unpacked, an archive
+ * extracted) cannot feed it: no watchdog from here on, the stall watcher only
+ * records (pico-amiga, after frank_boot_ok()) */
+void frank_watchdog_stop(void) {
+    watchdog_on = false;
+    watchdog_disable();
+}
+
 void frank_crumb(uint32_t stage, uint32_t arg) {
     crumbs[0] = CRUMB_MAGIC;
     crumbs[1] = stage;

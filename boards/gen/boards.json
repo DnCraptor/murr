@@ -2453,7 +2453,8 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 8
+   "cs": 8,
+   "cs_rp2350b": 47
   },
   "role": "single",
   "sd": {

@@ -83,6 +83,11 @@ void __attribute__((noreturn)) frank_reboot_clean(bool bootsel);
  * boot runs safe mode: prints the crumb and captured PCs for 8 s, then BOOTSEL. */
 void frank_watchdog_start(uint32_t ms);
 void frank_watchdog_feed(void);
+/* No watchdog from here on (after frank_boot_ok()): for a firmware with runs
+ * too long and too many to feed it (pico-amiga's menu, its disk images
+ * unpacked). A hang then stays a hang, as without the SDK; a crash is still
+ * caught. */
+void frank_watchdog_stop(void);
 /* Where the firmware is: a stage number of the firmware's own and an argument.
  * Kept over the watchdog reboot. */
 void frank_crumb(uint32_t stage, uint32_t arg);
@@ -112,8 +117,10 @@ bool frank_crash_screen(const frank_crash_t *c, int seconds_left);
 
 /* ---- core 1 ---- */
 
-/* Core 1 on a stack in main RAM (FRANK_CORE1_STACK, default 16 KB on RP2350,
- * 8 KB on RP2040): SCRATCH_X is left to time-critical code. */
+/* Core 1 on a stack in main RAM (FRANK_CORE1_STACK, 16 KB on RP2350, 8 KB on
+ * RP2040; a compile definition of the firmware's sets another: pico-amiga's
+ * 4 KB, its scanout and renderer measured there): SCRATCH_X is left to
+ * time-critical code. */
 void frank_launch_core1(void (*entry)(void));
 unsigned frank_core1_stack_used(void);
 
