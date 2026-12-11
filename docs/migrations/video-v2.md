@@ -98,7 +98,8 @@ A firmware at 252 keeps x2 without scanlines on busy lines, or takes a persisten
 audio credit at line 0 of every frame, up to four frames thrown away a frame (956 of
 960 at 50 Hz, 0.4 % under the ACR's rate: the sink's FIFO ran dry every so often; the
 owner heard it on ZERO2); the credit now runs across frames and the card's `hz`
-reports 44099-44100 frames a second to the sink at 60 and 50 Hz. `frank_hdmi_audio_starved`
+reports 44099-44100 frames a second to the sink at 60 and 50 Hz; pico-amiga on ZERO2 with
+the fix: the owner heard it clean, no dropout. `frank_hdmi_audio_starved`
 counts the frames the ring did not hold (pico-amiga's PERF starve). Not yet: DV and
 M1 on the bench, 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
