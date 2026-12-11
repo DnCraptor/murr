@@ -84,8 +84,9 @@ on cannot sustain 64-colour lines (a build per output line); a persistent page f
 firmware with one palette is the lever, not taken. **pico-amiga on the LUT, m2p2 at 378
 the same day** (`-DVIDEO_LUT=ON`: its PICO_DV setting, 4 pages of 720, PAL8 / PAL4 x1 and
 RGB444 x2, the audio ring 512): picture, HDMI sound and the menu as on HSTX, the heap
-11 KB where HSTX leaves 21. Not yet: DV, M1 and Z0 on the bench
-(the Z0 go / no-go), 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
+11 KB where HSTX leaves 21. **Z0 (Waveshare RP2350-PiZero), the go / no-go, the same
+day:** pico-amiga's ZERO2 image on the LUT, picture, HDMI sound and the menu seen by the
+owner: go. Not yet: DV and M1 on the bench, 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
 every HSTX board. The text below is the proposal as
