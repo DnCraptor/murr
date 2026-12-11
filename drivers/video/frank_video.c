@@ -423,7 +423,7 @@ static volatile bool pair_pending;
 #if FRANK_VIDEO_NO_HIRES
 #define LINE_W FRANK_VIDEO_W
 #else
-#define LINE_W PSXV_OUT_W   /* 800: the widest row of the catalogue */
+#define LINE_W FRANK_VIDEO_MAX_W   /* 800 unless the firmware says (frank/video.h): the big modes need more */
 #endif
 static uint16_t lines[4][LINE_W] __attribute__((aligned(4)));
 static uint16_t black[LINE_W] __attribute__((aligned(4)));
@@ -734,7 +734,7 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
      * to build, as the common mode); anything else pixel by pixel */
     const bool dbl = ln.xscale == 2 && !((w->x | w->w | w->src_x) & 1);
     const uint32_t sh = dbl ? 1 : 0;   /* output pixels per built pixel, as a shift */
-    if (!dbl && h_active > LINE_W) {   /* FRANK_VIDEO_NO_HIRES: no native lines that wide */
+    if (!dbl && h_active > LINE_W) {   /* FRANK_VIDEO_MAX_W: no native lines that wide */
         line->pixels = border_line;
         return;
     }
@@ -744,26 +744,52 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
     if (left > total) left = total;
     uint32_t n = (uint32_t)w->w >> sh;
     if (left + n > total) n = total - left;
+    /* the scale across: xs output pixels a source pixel, or 3 for 2 (x1.5) */
+    const bool x3_2 = ln.xscale == FRANK_XSCALE_3_2;
+    const uint32_t xs = x3_2 ? 1 : ln.xscale;
     /* what the line has past src_x, in output pixels */
-    const int32_t have = (int32_t)ln.w * ln.xscale - w->src_x;
+    const int32_t have = (x3_2 ? (int32_t)ln.w * 3 / 2 : (int32_t)ln.w * (int32_t)xs) - w->src_x;
     if (have <= 0) n = 0;
     else if ((uint32_t)have >> sh < n) n = (uint32_t)have >> sh;
     const uint32_t border = window.border & 0x0fff;
     for (uint32_t i = 0; i < left; i++) dst[i] = (uint16_t)border;
     for (uint32_t i = left + n; i < total; i++) dst[i] = (uint16_t)border;
     uint16_t *p = dst + left;
-    /* source pixel of built pixel i: (src_x + (i << sh)) / xscale */
+    /* Source pixel of built pixel i: (src_x + (i << sh)) / xscale, walked
+     * without a division: k is the source index, ph how many output pixels
+     * of it are out. x1.5 is the pattern a, a, b per two source pixels, so
+     * its step is 2 output pixels for every 3 (ph counts to 3, k goes up at 2
+     * and at 3). The doubled path builds one pixel per source pixel. */
     const uint32_t s0 = (uint32_t)w->src_x;
-    const uint32_t xs = ln.xscale;
+    uint32_t k, ph, step;
+    if (dbl) {              /* one built pixel per source pixel, the DMA doubles */
+        k = s0 / 2;
+        ph = 0;
+        step = 1;
+    } else if (x3_2) {
+        k = s0 * 2 / 3;
+        ph = s0 % 3;
+        step = 3;
+    } else {                /* xs 1, 3 or 4 (2 in an odd window) */
+        k = s0 / xs;
+        ph = s0 % xs;
+        step = xs;
+    }
+    /* advance to the next output pixel */
+#define NEXT()                                                   \
+    do {                                                         \
+        if (++ph == step) { ph = 0; k++; }                       \
+        else if (x3_2 && ph == 2) k++;                           \
+    } while (0)
     switch (ln.fmt) {
     case FRANK_PX_PAL8: {
         const uint8_t *src = ln.px;
         const uint16_t *pal = ln.pal ? ln.pal : pal12;
-        if (dbl || xs == 1) {
-            src += s0 / xs;
+        if (step == 1) {
+            src += k;
             for (uint32_t i = 0; i < n; i++) p[i] = pal[src[i]];
         } else {
-            for (uint32_t i = 0; i < n; i++) p[i] = pal[src[(s0 + i) / xs]];
+            for (uint32_t i = 0; i < n; i++) { p[i] = pal[src[k]]; NEXT(); }
         }
         break;
     }
@@ -771,26 +797,27 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
         const uint8_t *src = ln.px;
         const uint16_t *pal = ln.pal ? ln.pal : pal12;
         for (uint32_t i = 0; i < n; i++) {
-            const uint32_t k = (s0 + (i << sh)) / xs;
             p[i] = pal[(src[k >> 1] >> ((k & 1) ? 0 : 4)) & 15];
+            NEXT();
         }
         break;
     }
     case FRANK_PX_RGB444: {
         const uint16_t *src = ln.px;
-        if (dbl || xs == 1) {
-            src += s0 / xs;
+        if (step == 1) {
+            src += k;
             for (uint32_t i = 0; i < n; i++) p[i] = src[i];
         } else {
-            for (uint32_t i = 0; i < n; i++) p[i] = src[(s0 + i) / xs];
+            for (uint32_t i = 0; i < n; i++) { p[i] = src[k]; NEXT(); }
         }
         break;
     }
     case FRANK_PX_RGB555: {   /* BGR555 (R in bits 4:0) to 0x0RGB */
         const uint16_t *src = ln.px;
         for (uint32_t i = 0; i < n; i++) {
-            const uint32_t c = src[(s0 + (i << sh)) / xs];
+            const uint32_t c = src[k];
             p[i] = (uint16_t)(((c >> 1) & 0xf) << 8 | ((c >> 6) & 0xf) << 4 | ((c >> 11) & 0xf));
+            NEXT();
         }
         break;
     }
@@ -798,6 +825,7 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
         for (uint32_t i = 0; i < n; i++) p[i] = (uint16_t)border;
         break;
     }
+#undef NEXT
     if (ln.flags & FRANK_LINE_DIM2)
         for (uint32_t i = 0; i < n; i++) p[i] = (uint16_t)((p[i] >> 1) & 0x777);
     else if (ln.flags & FRANK_LINE_DIM)
@@ -951,7 +979,7 @@ static void set_window_now(const frank_window_t *w) {
 
 static bool set_timing(const frank_timing_t *t, int id) {
     frank_timing_t m = *t;
-    if (m.hz == 50 && fit_ns) frank_timing_fit(&m, fit_ns);
+    if (fit_ns) frank_timing_fit(&m, fit_ns);   /* the 50 and 75 Hz rows; the rest unchanged */
     if (m.h_active > 2 * LINE_W) return false;
     if (!psxv_set_timing(&m)) return false;
     base_timing = *t;
@@ -981,7 +1009,7 @@ bool frank_video_select_mode(int m) {
 bool frank_video_set_timing(const frank_timing_t *t) { return t && set_timing(t, FRANK_MODE_NONE); }
 void frank_video_fit_frame(uint32_t frame_ns) {
     fit_ns = frame_ns;
-    if (cur_timing.hz == 50 && cur_timing.v_active) {
+    if ((cur_timing.hz == 50 || cur_timing.hz == 75) && cur_timing.v_active) {
         frank_timing_t m = base_timing;
         if (frame_ns) frank_timing_fit(&m, frame_ns);
         if (memcmp(&m, &cur_timing, sizeof m) != 0 && psxv_set_timing(&m)) cur_timing = m;

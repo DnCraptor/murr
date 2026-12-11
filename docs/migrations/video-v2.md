@@ -29,12 +29,20 @@ FIFO underrun, no resync anywhere; the refresh by lines is the row's (60.000 / 4
 59.977 / 50.063 / 50.000 / 60.000 / 72.765 at 25.2 and 50.4 MHz; 60.080 / 48.825 /
 59.980 / 50.000 / 49.986 / 60.000 at 27 and 36); the Pentagon fit (`fit 20480000` on
 640x480@50) measures 48.835 Hz at 25.2 MHz (645 lines) and 48.825 at 27 (646). **The
-clk_hstx / 3 verdict: clean** (open decision 2, closed). Not settled: the AVI InfoFrame's
-16:9 flag (the monitor showed nothing on a 4:3 timing; the check moves to the 16:9 rows,
-VIC 18 / 30 / 15, of the second series). Not yet: the big modes (x1.5 / x3 / x4 scales,
-lines wider than 800, the 75 / 90 Hz rows, VICs 18 / 30 / 15) and the host test rows for
-them, which follow now; the 630 MHz twins (no such clock in the SDK's rules, deferred);
-the existing examples' captured frames on every HSTX board. The text below is the proposal as
+clk_hstx / 3 verdict: clean** (open decision 2, closed). The second series (2026-12-11,
+awaiting the bench): the 75 / 90 Hz set (`FRANK_MODE_640x480_90 / _75`, `720x480_90`,
+`720x576_75`: 37.8 MHz at 378, the 75 Hz rows refitted at 1.5x by `fit_frame`) and the big
+modes (`FRANK_MODE_1024x768`, `1280x720_50 / _60`, `1440x576_50`, `1440x480_60`) in the
+catalogue and the host test (106 rows at the four clocks); the line builder takes
+`xscale` 3, 4 and `FRANK_XSCALE_3_2` (x1.5) beside 1 and 2, walking the source without a
+division; `FRANK_VIDEO_MAX_W` (default 800, the test card 1980) sizes the HSTX line
+buffers; `frank_timing_check` holds HSTX rows to an hsync of 44 and a back porch of 10
+(the island, the video preamble) and a 12-bit run; 16:9 turns 576p's VIC 17 into 18.
+`examples/video` grew `~C scale 1|1.5|2|3|4~` and each mode's own scale. Not settled:
+the AVI InfoFrame's 16:9 flag (the monitor showed nothing on a 4:3 timing; the 16:9
+rows, VIC 18 / 30 / 15, are the check). Not yet: the big modes on the PIO LUT (phase 3:
+the rows carry the PIO bit, nothing runs them); the 630 MHz twins (no such clock in the
+SDK's rules, deferred); the existing examples' captured frames on every HSTX board. The text below is the proposal as
 written; where the code deviates it says so in `frank/video.h` (the window in output
 pixels with the line's own `xscale`, no `xscale2`).
 Written from a reading of frank-sdk at 934e6f8 (2026-12-10, version.txt 0.1.0, no tags
@@ -444,6 +452,12 @@ Notes on the rows:
 No big mode and no 75 / 90 Hz set at 630 (pico-speccy offers none there either).
 
 ### What the big modes need beyond a timing row
+
+(As built, 2026-12-11, HSTX: the rows above are `frank_video_modes.c`'s, one SDK mode id
+per output timing, the scale the window's; `frank_line_t.xscale` 1 / 2 / 3 / 4 /
+`FRANK_XSCALE_3_2`; `FRANK_VIDEO_MAX_W` for the line buffers; the VIC in the row, 17 -> 18
+with `set_aspect_16_9`. 1280x720 at 50.4 MHz has its 64 px of blanking as 4 / 48 / 12,
+pico-speccy's 2 / 48 / 14 moved by 2 px for HSTX's back porch rule.)
 
 1. **Scales x1.5, x3 and x4**, not only x1 and x2, across and down independently. Here a
    source pixel does not fall on whole two-pixel slots:

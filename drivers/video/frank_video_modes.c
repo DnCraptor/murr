@@ -13,6 +13,15 @@
  * (pico-speccy's twins), 36 / 37.8 / 50.4 / 33.6 for 800x600. First match
  * wins, so the clock-specific rows come first.
  *
+ * The 75 / 90 Hz set and the big modes are pico-speccy's video_mode_table.h
+ * rows [9]..[16], [26]..[29], [32]..[37], [42], [43] and the 1440x480 pair
+ * (its h_* are bytes of two pixels, its v_total the last line): the 50 Hz
+ * ones carry the Pentagon line count, fit_frame() refits them per machine.
+ * HSTX rules the porches: the data island (36 px) and its preamble (8) sit
+ * in the hsync, so hsync >= 44; the video preamble and guard band (10) in the
+ * back porch, so h_bp >= 10 (1280x720 at 50.4 MHz: pico-speccy's 2 / 48 / 14
+ * is 4 / 48 / 12 here, 64 px of blanking as there).
+ *
  * What was learnt on the hardware (pico-speccy video_mode_table.h):
  *   - some sinks refuse certain line lengths: at 25.2 MHz an 800-pixel line
  *     with 576 lines is silent on one TV while 816 / 832 / 848 play, and
@@ -57,6 +66,40 @@ static const row_t rows[] = {
     /* VGA 800x600 at 36 MHz: VESA 800x600 @56 (1024 x 625), the one monitors know */
     {FRANK_MODE_800x600_50, V, 540, {36000000, 800, 24, 72, 128, 600, 1, 2, 22, 0, 0, 56, 0}},
     {FRANK_MODE_800x600_60, V, 540, {36000000, 800, 24, 72, 128, 600, 1, 2, 22, 0, 0, 56, 0}},
+    /* the big modes at 540: 54 MHz (540 / 10, clk_hstx 270) */
+    /* 1024x768: [26] / [27], 1152 x 794, 59.04 Hz fixed (no 50 Hz count fits) */
+    {FRANK_MODE_1024x768, H | P, 540, {54000000, 1024, 16, 64, 48, 768, 3, 6, 17, 1, 1, 59, 0}},
+    /* 1280x720: [33], 1440 x 768 (Pentagon), +H +V as CEA 720p */
+    {FRANK_MODE_1280x720_50, H | P, 540, {54000000, 1280, 64, 66, 30, 720, 5, 5, 38, 0, 0, 50, 0}},
+    /* 1440x576: [35], CEA 1440x576p50's line (1728 px), VIC 30; 640 lines (Pentagon; 625 for the 128K) */
+    {FRANK_MODE_1440x576_50, H | P, 540, {54000000, 1440, 24, 126, 138, 576, 5, 5, 54, 1, 1, 50, 30}},
+    /* 1440x480 @60: CEA 1440x480p60 (1716 x 525, 59.94 Hz), VIC 15 */
+    {FRANK_MODE_1440x480_60, H | P, 540, {54000000, 1440, 36, 126, 114, 480, 9, 6, 30, 1, 1, 60, 15}},
+
+    /* ---- clk_sys 378: the 75 / 90 Hz set at 37.8 MHz (378 / 10) and the modes
+     * only clk_hstx = 378 / 1 (75.6 MHz) can make ---- */
+    /* [9] 640x480 @90: 800 x 525, 90.00 Hz; [10] @75: 800 x 645 (Pentagon 73.3 Hz; fit_frame) */
+    {FRANK_MODE_640x480_90, H | P, 378, {37800000, 640, 16, 96, 48, 480, 10, 2, 33, 1, 1, 90, 0}},
+    {FRANK_MODE_640x480_75, H | P, 378, {37800000, 640, 16, 96, 48, 480, 10, 2, 153, 1, 1, 75, 0}},
+    /* [16] 720x480 @90: 832 x 505, 89.97 Hz; [13] 720x576 @75: 832 x 620 (Pentagon 73.3 Hz) */
+    {FRANK_MODE_720x480_90, H | P, 378, {37800000, 720, 12, 64, 36, 480, 10, 2, 13, 1, 1, 90, 0}},
+    {FRANK_MODE_720x576_75, H | P, 378, {37800000, 720, 12, 64, 36, 576, 5, 5, 34, 1, 1, 75, 0}},
+    /* [36] / [37] 1024x768 at 75.6 MHz: 1920 x 806 (Pentagon), the blanking in the back porch */
+    {FRANK_MODE_1024x768, H, 378, {75600000, 1024, 32, 128, 736, 768, 3, 6, 29, 1, 1, 50, 0}},
+    /* [42] 1280x720 at 75.6 MHz: CEA 720p50's 1980-px line, 782 lines (Pentagon) */
+    {FRANK_MODE_1280x720_50, H, 378, {75600000, 1280, 32, 64, 604, 720, 5, 5, 52, 0, 0, 50, 0}},
+    /* [43] 1280x720 @60 at 75.6 MHz: 1680 x 750, 60.00 Hz */
+    {FRANK_MODE_1280x720_60, H, 378, {75600000, 1280, 32, 64, 304, 720, 5, 5, 20, 0, 0, 60, 0}},
+
+    /* ---- the big modes at 50.4 MHz: 252 / 5 (HSTX), 504 / 10 (HSTX, PIO) ---- */
+    /* [28] 1024x768: 1280 x 806 (Pentagon), -H -V as VESA XGA */
+    {FRANK_MODE_1024x768, H | P, 0, {50400000, 1024, 16, 96, 144, 768, 3, 6, 29, 1, 1, 50, 0}},
+    /* [32] 1280x720: 1344 x 768 (Pentagon), 64 px of blanking */
+    {FRANK_MODE_1280x720_50, H | P, 0, {50400000, 1280, 4, 48, 12, 720, 5, 5, 38, 0, 0, 50, 0}},
+    /* [34] 1440x576: 1614 x 640 (Pentagon) */
+    {FRANK_MODE_1440x576_50, H | P, 0, {50400000, 1440, 42, 72, 60, 576, 5, 5, 54, 1, 1, 50, 0}},
+    /* 1440x480 @60: 1602 x 525, 59.93 Hz */
+    {FRANK_MODE_1440x480_60, H | P, 0, {50400000, 1440, 30, 72, 60, 480, 9, 6, 30, 1, 1, 60, 0}},
 
     /* ---- 25.2 MHz: 252 / 10, 378 / 15, 504 / 20 ---- */
     /* 832 x 605, 50.06 Hz: pico-speccy's [5] (hw-proven) */
@@ -100,6 +143,8 @@ static const row_t rows[] = {
 
 static const char *const names[FRANK_MODE_COUNT] = {
     "640x480@60", "640x480@50", "720x480@60", "720x576@50", "800x600@50", "800x600@60", "800x600@72",
+    "640x480@90", "640x480@75", "720x480@90", "720x576@75",
+    "1024x768", "1280x720@50", "1280x720@60", "1440x576@50", "1440x480@60",
 };
 
 const char *frank_mode_name(int m) { return m >= 0 && m < FRANK_MODE_COUNT ? names[m] : "?"; }
@@ -152,6 +197,9 @@ bool frank_timing_check(const frank_timing_t *t, int vb, unsigned mhz) {
     if (!t || !t->h_active || !t->v_active || !t->h_sync || !t->v_sync) return false;
     if (t->h_active % 4 || frank_timing_h_total(t) % 2) return false;   /* the DMA moves words */
     if (t->h_active > 2048 || frank_timing_v_total(t) > 2048) return false;
+    /* HSTX: the data island and its preamble in the hsync, the video preamble
+     * and guard band in the back porch; a run is a 12-bit count */
+    if (vb == FRANK_VB_HSTX && (t->h_sync < 44 || t->h_bp < 10 || t->h_bp + t->h_active > 4095)) return false;
     return clock_ok(vb, mhz, t->pixel_hz);
 }
 
@@ -170,11 +218,12 @@ bool frank_video_timing(int m, int vb, unsigned mhz, frank_timing_t *t) {
 }
 
 bool frank_timing_fit(frank_timing_t *t, uint32_t frame_ns) {
-    if (!t || !frame_ns || t->hz != 50) return false;
+    if (!t || !frame_ns || (t->hz != 50 && t->hz != 75)) return false;
     const uint64_t ht = frank_timing_h_total(t);
-    /* lines = pixel_hz x frame / line, rounded */
-    const uint64_t num = (uint64_t)t->pixel_hz * frame_ns;
-    const uint64_t den = ht * 1000000000ull;
+    /* lines = pixel_hz x frame / line, rounded; a 75 Hz row runs 1.5 frames
+     * in the machine's one */
+    const uint64_t num = (uint64_t)t->pixel_hz * frame_ns * (t->hz == 75 ? 2u : 1u);
+    const uint64_t den = ht * 1000000000ull * (t->hz == 75 ? 3u : 1u);
     uint32_t lines = (uint32_t)((num + den / 2) / den);
     /* a machine whose frame is shorter than the picture can hold gets the
      * fewest lines that still carry vertical blanking: slightly slow, not broken */

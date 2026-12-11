@@ -62,8 +62,9 @@ int main(void) {
                 answered++;
                 CHECK(frank_timing_check(&t, vb, clocks[c]), "%s on %s at %u fails its own check", frank_mode_name(m), vb_name[vb], clocks[c]);
                 const uint32_t hz = frank_timing_refresh_mhz(&t);
-                /* a 50 Hz row ships at the Pentagon's 48.8 or at 50; 60 / 56 / 72 within 1.5 % */
-                const uint32_t lo = t.hz == 50 ? 48700 : t.hz * 1000 - t.hz * 15, hi = t.hz * 1000 + t.hz * 15;
+                /* a 50 Hz row ships at the Pentagon's 48.8 or at 50, a 75 Hz one at 1.5x
+                 * that (73.2) or 75; 60 / 56 / 59 / 72 / 90 within 1.5 % */
+                const uint32_t lo = t.hz == 50 ? 48700 : t.hz == 75 ? 73000 : t.hz * 1000 - t.hz * 15, hi = t.hz * 1000 + t.hz * 15;
                 CHECK(hz >= lo && hz <= hi, "%s on %s at %u: %u.%03u Hz for a %u Hz row", frank_mode_name(m), vb_name[vb],
                       clocks[c], hz / 1000, hz % 1000, t.hz);
                 CHECK(t.v_bp >= 6 && t.h_bp >= 10 && t.h_fp >= 4, "%s on %s at %u: porches", frank_mode_name(m), vb_name[vb], clocks[c]);
@@ -124,6 +125,87 @@ int main(void) {
     expect_none(FRANK_MODE_800x600_72, FRANK_VB_HSTX, 378);
     expect_none(FRANK_MODE_800x600_72, FRANK_VB_PIO_LUT, 504);
 
+    /* the 75 / 90 Hz set: 37.8 MHz at 378 only (pico-speccy [9]..[16]) */
+    expect(FRANK_MODE_640x480_90, FRANK_VB_HSTX, 378, 800, 525, 37800000);
+    expect(FRANK_MODE_640x480_75, FRANK_VB_HSTX, 378, 800, 645, 37800000);
+    expect(FRANK_MODE_720x480_90, FRANK_VB_PIO_LUT, 378, 832, 505, 37800000);
+    expect(FRANK_MODE_720x576_75, FRANK_VB_HSTX, 378, 832, 620, 37800000);
+    for (unsigned c = 0; c < 4; c++)
+        if (clocks[c] != 378)
+            for (int m = FRANK_MODE_640x480_90; m <= FRANK_MODE_720x576_75; m++) {
+                expect_none(m, FRANK_VB_HSTX, clocks[c]);
+                expect_none(m, FRANK_VB_PIO_LUT, clocks[c]);
+            }
+    /* the big modes (video-v2.md, "Big modes"): 50.4 MHz at 252 (HSTX) and 504,
+     * 54 at 540, 75.6 at 378 (HSTX only: clk_hstx 378 / 1) */
+    expect(FRANK_MODE_1024x768, FRANK_VB_HSTX, 252, 1280, 806, 50400000);
+    expect(FRANK_MODE_1024x768, FRANK_VB_HSTX, 504, 1280, 806, 50400000);
+    expect(FRANK_MODE_1024x768, FRANK_VB_PIO_LUT, 504, 1280, 806, 50400000);
+    expect_none(FRANK_MODE_1024x768, FRANK_VB_PIO_LUT, 252);
+    expect(FRANK_MODE_1024x768, FRANK_VB_HSTX, 378, 1920, 806, 75600000);
+    expect_none(FRANK_MODE_1024x768, FRANK_VB_PIO_LUT, 378);
+    expect(FRANK_MODE_1024x768, FRANK_VB_HSTX, 540, 1152, 794, 54000000);
+    expect(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 252, 1344, 768, 50400000);
+    expect(FRANK_MODE_1280x720_50, FRANK_VB_PIO_LUT, 504, 1344, 768, 50400000);
+    expect(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 378, 1980, 782, 75600000);
+    expect(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 540, 1440, 768, 54000000);
+    expect(FRANK_MODE_1280x720_60, FRANK_VB_HSTX, 378, 1680, 750, 75600000);
+    expect_none(FRANK_MODE_1280x720_60, FRANK_VB_HSTX, 504);
+    expect_none(FRANK_MODE_1280x720_60, FRANK_VB_HSTX, 540);
+    expect(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 504, 1614, 640, 50400000);
+    expect(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 540, 1728, 640, 54000000);
+    expect_none(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 378);
+    expect(FRANK_MODE_1440x480_60, FRANK_VB_HSTX, 504, 1602, 525, 50400000);
+    expect(FRANK_MODE_1440x480_60, FRANK_VB_PIO_LUT, 540, 1716, 525, 54000000);
+    expect_none(FRANK_MODE_1440x480_60, FRANK_VB_HSTX, 378);
+    for (int m = FRANK_MODE_1024x768; m < FRANK_MODE_COUNT; m++) expect_none(m, FRANK_VB_VGA_PIO, 504);
+    {
+        frank_timing_t t;
+        frank_video_timing(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 540, &t);
+        CHECK(t.vic == 30 && t.hsync_neg && t.vsync_neg, "1440x576p50 at 540: VIC %u", t.vic);
+        frank_video_timing(FRANK_MODE_1440x480_60, FRANK_VB_HSTX, 540, &t);
+        CHECK(t.vic == 15 && frank_timing_refresh_mhz(&t) == 59940, "1440x480p60 at 540: VIC %u, %u mHz", t.vic, frank_timing_refresh_mhz(&t));
+        frank_video_timing(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 540, &t);
+        CHECK(!t.hsync_neg && !t.vsync_neg && t.vic == 0, "1280x720 has positive syncs and no VIC");
+        frank_video_timing(FRANK_MODE_1024x768, FRANK_VB_HSTX, 540, &t);
+        CHECK(t.hz == 59 && frank_timing_refresh_mhz(&t) == 59037, "1024x768 at 540: %u mHz, hz %u", frank_timing_refresh_mhz(&t), t.hz);
+        frank_video_timing(FRANK_MODE_1280x720_60, FRANK_VB_HSTX, 378, &t);
+        CHECK(frank_timing_refresh_mhz(&t) == 60000, "1280x720@60 at 378: %u mHz", frank_timing_refresh_mhz(&t));
+        frank_video_timing(FRANK_MODE_640x480_90, FRANK_VB_HSTX, 378, &t);
+        CHECK(frank_timing_refresh_mhz(&t) == 90000, "640x480@90: %u mHz", frank_timing_refresh_mhz(&t));
+        /* every HSTX row's line fits the 12-bit run count and holds the island */
+        for (int m = 0; m < FRANK_MODE_COUNT; m++)
+            for (unsigned c = 0; c < 4; c++)
+                if (frank_video_timing(m, FRANK_VB_HSTX, clocks[c], &t))
+                    CHECK(t.h_sync >= 44 && t.h_bp >= 10 && t.h_bp + t.h_active <= 4095, "%s at %u: the HSTX porches", frank_mode_name(m), clocks[c]);
+    }
+    /* the big modes' per-machine fit against pico-speccy's Pentagon counts
+     * (1024x768 805 + 1, 1280x720 767 + 1 and 781 + 1 at 378, 1440x576 639 + 1) */
+    expect_fit(FRANK_MODE_1024x768, FRANK_VB_HSTX, 504, PENTAGON_NS, 806);
+    expect_fit(FRANK_MODE_1024x768, FRANK_VB_HSTX, 378, PENTAGON_NS, 806);
+    expect_fit(FRANK_MODE_1024x768, FRANK_VB_HSTX, 504, ZX48_NS, 786);
+    expect_fit(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 504, PENTAGON_NS, 768);
+    expect_fit(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 378, PENTAGON_NS, 782);
+    expect_fit(FRANK_MODE_1280x720_50, FRANK_VB_HSTX, 540, PENTAGON_NS, 768);
+    expect_fit(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 504, PENTAGON_NS, 640);
+    expect_fit(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 540, PENTAGON_NS, 640);
+    expect_fit(FRANK_MODE_1440x576_50, FRANK_VB_HSTX, 540, ZX128_NS, 625);   /* CEA's count: VIC 30 holds */
+    /* the 75 Hz rows: 1.5 display frames in the machine's one ([10]..[15]: 645 /
+     * 629 / 630, 620 / 605; the 128K 720x576 is 605.5 lines: 606 here, 605 by hand) */
+    expect_fit(FRANK_MODE_640x480_75, FRANK_VB_HSTX, 378, PENTAGON_NS, 645);
+    expect_fit(FRANK_MODE_640x480_75, FRANK_VB_HSTX, 378, ZX48_NS, 629);
+    expect_fit(FRANK_MODE_640x480_75, FRANK_VB_HSTX, 378, ZX128_NS, 630);
+    expect_fit(FRANK_MODE_720x576_75, FRANK_VB_HSTX, 378, PENTAGON_NS, 620);
+    expect_fit(FRANK_MODE_720x576_75, FRANK_VB_HSTX, 378, ZX48_NS, 605);
+    expect_fit(FRANK_MODE_720x576_75, FRANK_VB_HSTX, 378, ZX128_NS, 606);
+    {
+        frank_timing_t t;
+        frank_video_timing(FRANK_MODE_1024x768, FRANK_VB_HSTX, 540, &t);
+        CHECK(!frank_timing_fit(&t, PENTAGON_NS), "the 59 Hz 1024x768 row must not fit");
+        frank_video_timing(FRANK_MODE_640x480_90, FRANK_VB_HSTX, 378, &t);
+        CHECK(!frank_timing_fit(&t, PENTAGON_NS), "a 90 Hz row must not fit");
+    }
+
     /* the per-machine fit reproduces pico-speccy's HSTX-era counts (645 / 629 / 630,
      * 620 / 605 / 605, 646 / 630 / 631, 640 / 624 / 625) from the real 25.2 MHz, but for
      * 720x576 128K, where 25.2 MHz gives 605.5 lines: 606 here, 605 by hand from the
@@ -165,6 +247,10 @@ int main(void) {
         CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504), "h_active must be a multiple of 4");
         t.h_active = 640; t.pixel_hz = 31500000;
         CHECK(frank_timing_check(&t, FRANK_VB_VGA_PIO, 504) && !frank_timing_check(&t, FRANK_VB_HSTX, 504), "31.5 MHz: VGA 504 / 16, not HSTX");
+        t.pixel_hz = 25200000; t.h_sync = 40;
+        CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504) && frank_timing_check(&t, FRANK_VB_PIO_LUT, 504), "an hsync under 44 holds no island on HSTX");
+        t.h_sync = 96; t.h_bp = 8;
+        CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504), "a back porch under 10 holds no video preamble on HSTX");
     }
     if (fails) { printf("%d failures\n", fails); return 1; }
     printf("video_modes_test: %d rows at the four clocks, all checks passed\n", answered);

@@ -43,6 +43,7 @@ frank_firmware(myfw)                          # the platform, linker script, con
 | `FRANK_HDMI_DVI` | `ON`, `OFF` | `OFF`: plain DVI from power-on, the HDMI link only while the sound is on HDMI (`frank_audio`); DEL held in the first 6 s after boot forces DVI for that boot (`frank_input_poll`); `ON`: the HDMI back-end (hstx or pio) in plain DVI for good, no HDMI sound: the same lines with no data islands, preambles or guard bands (DnCraptor's murm386 HSTX driver), every mode and clock of the back-end |
 | `FRANK_CPU_MHZ`, `FRANK_VREG`, `FRANK_PSRAM_MHZ`, `FRANK_FLASH_MHZ`, `FRANK_*_RXDELAY` | a number (`FRANK_VREG`: `VREG_VOLTAGE_1_80`); a compile definition of the firmware's does the same | the board file's (tuned values; at another clock the safe PSRAM / flash maxima) |
 | `FRANK_VIDEO_NO_HIRES` (a compile definition) | `1`: the HSTX line buffers stay 320 pixels wide (3.2 KB of SRAM back); no 640x480 rows, no mode wider than 640, no hires lines | unset |
+| `FRANK_VIDEO_MAX_W` (a compile definition) | the widest output line the firmware builds (HSTX: 12 bytes of SRAM a pixel): 800 takes the standard rows and 800x600; the big modes need 1024, 1280, 1440 or 1980 (1280x720 at 378 MHz) | 800 |
 
 The host tests of the SDK's pure-C parts (the mode catalogue): `cmake -S tests -B
 b-tests && cmake --build b-tests && ctest --test-dir b-tests`.

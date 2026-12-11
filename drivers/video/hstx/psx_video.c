@@ -61,7 +61,7 @@ static frank_timing_t sel_mode;   /* the one asked for, applied by apply_mode() 
 #ifdef PSXV_MAX_W
 #define MODE_MAX_H_ACTIVE PSXV_MAX_W
 #else
-#define MODE_MAX_H_ACTIVE 800
+#define MODE_MAX_H_ACTIVE FRANK_VIDEO_MAX_W   /* frank/video.h: 800, or the firmware's */
 #endif
 
 // A frame shorter than 80 % of the mode's period means the DMA lost its place
@@ -787,7 +787,11 @@ static void build_avi(void)
 {
     hstx_packet_t packet;
     hstx_data_island_t island;
-    hstx_packet_set_avi_infoframe_aspect(&packet, md->vic, 0, (uint8_t)avi_aspect);
+    /* CEA pairs a 4:3 and a 16:9 code: 576p is 17 / 18 (the other rows with a
+     * VIC, 1440x576p 30 and 1440x480p 15, are 16:9 frames as they stand) */
+    uint8_t vic = md->vic;
+    if (vic == 17 && avi_aspect == 2) vic = 18;
+    hstx_packet_set_avi_infoframe_aspect(&packet, vic, 0, (uint8_t)avi_aspect);
     hstx_encode_data_island(&island, &packet, false, true);
     vblank_avi_infoframe_len = build_line_with_di(vblank_avi_infoframe, island.words, false, false);
 }

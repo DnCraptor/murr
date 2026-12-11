@@ -204,19 +204,48 @@ enum { FRANK_VB_HSTX, FRANK_VB_PIO_LUT, FRANK_VB_PIO, FRANK_VB_VGA_PIO, FRANK_VB
 
 /* The SDK's own mode ids: append only, never renumber (a firmware maps its
  * own saved byte onto them: pico-speccy's VM_*, pico-amiga's video_modes.h).
- * What each shows of a 2x-doubled source: 640x480 shows 320x240, 720x576
- * 360x288, 720x480 360x240; 800x600 frames 360x288 (720x576) in black. */
+ * A mode is an output timing; what it shows is the window's (set_window: the
+ * scale across is the line's xscale, down the window's yscale). Of a source
+ * doubled: 640x480 shows 320x240, 720x576 360x288, 720x480 360x240; 800x600
+ * frames 360x288 (720x576) in black, or shows the middle 264x200 at x3. The
+ * big ones: 1024x768 the whole 320x240 at x3 (960x720, centred) or its middle
+ * 256x192 at x4; 1280x720 320x240 at x3 (160-px bars); 1440x576 and 1440x480
+ * the 360-wide source at x3 across and x2 down (180-px bars); 720x576 at x1.5
+ * across (540 px) with the InfoFrame at 16:9 (set_aspect_16_9: VIC 18 at 540)
+ * keeps a 4:3 picture's shape on a wide screen. */
 enum {
     FRANK_MODE_640x480_60,     /* every display takes it; set_mode(w, h)'s mode */
     FRANK_MODE_640x480_50,     /* per machine: fit_frame() (Pentagon 48.83, 48K 50.08, 128K 50.02 Hz) */
     FRANK_MODE_720x480_60,
     FRANK_MODE_720x576_50,     /* per machine; CEA 576p (VIC 17) at 540 MHz */
-    FRANK_MODE_800x600_50,     /* pico-speccy's VM 11 (x2, framed) */
+    FRANK_MODE_800x600_50,     /* pico-speccy's VM 11 (x2, framed) and VM 10 (x3) */
     FRANK_MODE_800x600_60,     /* pico-amiga's VM 17: framed, 60 Hz */
     FRANK_MODE_800x600_72,     /* frank-react's (HSTX at 252 / 504) */
+    /* the 75 / 90 Hz set: 37.8 MHz, clk_sys 378 only; the display's refresh,
+     * not the machine's (V-Sync off). The 75 Hz rows are 1.5x the 50 Hz ones:
+     * fit_frame() refits them too (Pentagon 73.3 Hz) */
+    FRANK_MODE_640x480_90,
+    FRANK_MODE_640x480_75,
+    FRANK_MODE_720x480_90,
+    FRANK_MODE_720x576_75,
+    /* the big modes (a line callback, FRANK_VIDEO_MAX_W wide enough) */
+    FRANK_MODE_1024x768,       /* per machine at 252 / 378 / 504 (hz 50); 59.04 Hz fixed at 540 (hz 59) */
+    FRANK_MODE_1280x720_50,    /* per machine; 16:9 */
+    FRANK_MODE_1280x720_60,    /* 60.00 Hz, clk_sys 378 only */
+    FRANK_MODE_1440x576_50,    /* per machine; CEA 1440x576p50 (VIC 30) at 540 */
+    FRANK_MODE_1440x480_60,    /* CEA 1440x480p60 (VIC 15) at 540 */
     FRANK_MODE_COUNT
 };
 #define FRANK_MODE_NONE (-1)
+
+/* The widest output line this firmware builds (a compile definition): the
+ * HSTX line buffers are this wide (4 lines, 2 bytes a pixel, plus a black and
+ * a border line: 12 bytes a pixel in all). 800 takes every standard row and
+ * 800x600; the big modes need 1024, 1280, 1440 or 1980 (1280x720 at 378).
+ * A row wider than this is refused by select_mode / set_timing. */
+#ifndef FRANK_VIDEO_MAX_W
+#define FRANK_VIDEO_MAX_W 800
+#endif
 
 /* The timing of mode m on back-end vb at clk_sys mhz (252, 378, 504, 540);
  * false when that back-end cannot make it at that clock. HSTX: the pixel
@@ -226,13 +255,15 @@ enum {
  * a fractional one runs a little off the row's nominal pixel clock). */
 bool frank_video_timing(int m, int vb, unsigned mhz, frank_timing_t *t);
 /* A row of the firmware's own against the same rules: false where vb cannot
- * make its pixel clock at mhz, or a field is out of range. */
+ * make its pixel clock at mhz, or a field is out of range (HSTX: a line's
+ * h_active a multiple of 4, hsync at least 44 pixels for the data island,
+ * back porch at least 10 for the video preamble). */
 bool frank_timing_check(const frank_timing_t *t, int vb, unsigned mhz);
 /* A 50 Hz row's line count fitted to the emulated frame (period in ns, e.g.
  * Pentagon 71680 T at 3.5 MHz = 20480000 ns): v_bp changes so that the
  * display runs at the machine's rate, never fewer than 6 lines of back porch
- * (pico-speccy's graphics_big_mode_fit). false (and t unchanged): a 60 Hz
- * row, or frame_ns 0. */
+ * (pico-speccy's graphics_big_mode_fit). A 75 Hz row is fitted to 1.5x the
+ * machine's rate. false (and t unchanged): any other row, or frame_ns 0. */
 bool frank_timing_fit(frank_timing_t *t, uint32_t frame_ns);
 /* the line rate and refresh of a row, in Hz x 1000 */
 uint32_t frank_timing_line_mhz(const frank_timing_t *t);
@@ -254,8 +285,10 @@ const frank_timing_t *frank_video_cur_timing(void);
  * Applied at the next select_mode / set_timing, and at once to a running
  * 50 Hz mode. */
 void frank_video_fit_frame(uint32_t frame_ns);
-/* AVI InfoFrame: the picture aspect, 16:9 or 4:3 (the VIC follows the mode
- * where it is CEA). Not called: no aspect is sent (as before). */
+/* AVI InfoFrame: the picture aspect, 16:9 or 4:3. The VIC follows the mode
+ * where it is CEA, and 16:9 turns 576p's 17 into 18 (the other CEA rows,
+ * 1440x576p and 1440x480p, are 16:9 frames already: VIC 30, 15). Not
+ * called: no aspect is sent (as before). */
 void frank_video_set_aspect_16_9(bool wide);
 
 /* ---- the window: where the picture sits in the output ---- */
@@ -295,10 +328,13 @@ typedef struct {
                                 grille); not taken yet */
     uint16_t w;              /* pixels in this line */
     uint8_t  fmt;            /* FRANK_PX_* */
-    uint8_t  xscale;         /* output pixels a pixel covers: 2 (a lores line, doubled) or
-                                1 (a hires line: w pixels across w output pixels) */
+    uint8_t  xscale;         /* output pixels a pixel covers: 2 (a lores line, doubled),
+                                1 (a hires line: w pixels across w output pixels), 3 or
+                                4 (the big modes), or FRANK_XSCALE_3_2 (three output
+                                pixels for two: 720x576 at 16:9, 1440 from 960) */
     uint8_t  flags;          /* FRANK_LINE_* */
 } frank_line_t;
+#define FRANK_XSCALE_3_2 15   /* x1.5: the pattern a, a, b per two source pixels */
 
 /* Source row `row` (src_y + the line's row), `sub` = which of its yscale
  * output lines. In the line IRQ on the video core, one to two lines before
