@@ -221,6 +221,10 @@ size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz) {
         detected = detect_size();
     }
     if (detected < (1u << 20)) {
+        /* no chip there: the pin back to its reset function, so a probe of the
+         * next candidate does not leave a second CS1 output beside the winner */
+        gpio_deinit(cs);
+        active_cs = -1;
         freq_cap_mhz = 0;
         return detected = 0;
     }
