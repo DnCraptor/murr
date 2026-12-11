@@ -55,7 +55,9 @@ h_active divides). `frank_video_set_window` no longer waits for ever on an outpu
 stopped (100 ms). The AVI InfoFrame's 16:9 flag is settled: at 540 the monitor stretched
 VIC 18 (720x576 at x1.5 with `frank_video_set_aspect_16_9`), VIC 30 (1440x576) and VIC 15
 (1440x480) to 16:9, the strip legible at x1.5 and x3; on a 4:3 timing the flag shows
-nothing, as before. Not yet: the big modes
+nothing, as before. The 75 / 90 Hz rows and 1280x720@60 at 378: picture and strip seen
+by the owner after the branch's rebase onto f7ca6f5 (the HDMI drivers' DVI switch; the
+test card feeds the audio ring itself, so it stays HDMI with its InfoFrame). Not yet: the big modes
 on the PIO LUT (phase 3: the rows carry the PIO bit, nothing runs them); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
 every HSTX board. The text below is the proposal as
