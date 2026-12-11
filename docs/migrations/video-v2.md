@@ -16,7 +16,7 @@ clock and PSRAM speed through `frank_clocks_apply` / `frank_psram_init_cs`, no P
 heap, `FRANK_CONSOLE none`), with its two linker fragments through
 `frank_linker_fragments()`, an 8 KB main stack and core 1's 4 KB in SCRATCH_Y
 (`FRANK_CORE1_STACK_SECTION`), `frank_watchdog_stop()` after `frank_boot_ok()`; it
-builds for MURM2, PICO_PC and PICO_DV, the bench check is pending. Not yet: the existing
+builds for MURM2, PICO_PC and PICO_DV, bench-verified on m2p2 the same day. Not yet: the existing
 examples' captured frames on every HSTX board. The text below is the proposal as
 written; where the code deviates it says so in `frank/video.h` (the window in output
 pixels with the line's own `xscale`, no `xscale2`).
