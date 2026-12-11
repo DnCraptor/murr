@@ -100,8 +100,14 @@ audio credit at line 0 of every frame, up to four frames thrown away a frame (95
 owner heard it on ZERO2); the credit now runs across frames and the card's `hz`
 reports 44099-44100 frames a second to the sink at 60 and 50 Hz; pico-amiga on ZERO2 with
 the fix: the owner heard it clean, no dropout. `frank_hdmi_audio_starved`
-counts the frames the ring did not hold (pico-amiga's PERF starve). Not yet: DV and
-M1 on the bench, 504 / 540 on the LUT, the 1-page setting measured against `hdmi_pio`
+counts the frames the ring did not hold (pico-amiga's PERF starve). **DV (PICO_DV, the
+RAM floor) the same day, at 504 from pico-amiga's settings:** the first image panicked at
+`hdmi_start`, "No PIO state machines are available" (read from `last_crash` over the Debug
+Probe's SWD; the UART log cut off in the banner): the DV and MURM board files put the SDK's
+video on pio1, which pico-amiga fills (the SD card, PS/2, the NES pad, I2S); with
+`FRANK_PIO_VIDEO=0` (video_pio.c's pio0) picture, HDMI sound and the menu seen by the
+owner. The LUT's first run at 504 (the serializer at clk_sys / 10: 50.4 MHz rows, or the
+25.2 rows by a divider of 2). Not yet: M1 on the bench, 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
 every HSTX board. The text below is the proposal as
