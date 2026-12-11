@@ -1234,7 +1234,7 @@ static bool apply_timing(const frank_timing_t *t) {
 
 /* line LEAD of a frame: the DMA is on line 0, the front porch, nothing of
  * the picture or the border on the wire */
-static void __not_in_flash_func(frame_top)(void) {
+static void __attribute__((noinline)) frame_top(void) {   /* once a frame: flash */
     if (pal_pending) {
         memcpy(pal12, pal12_next, sizeof pal12);
         pal_pending = false;
@@ -1303,8 +1303,8 @@ static void __not_in_flash_func(picture)(uint32_t l, uint32_t y, uint16_t *it, u
         return;
     }
     /* a row's next output line, the same: the numbers of the line before
-     * (its page outlives this line with four pages and more) */
-    if (TL_PAGES != 3 && l == last_line + 1 && row == last_row && ln.px == last.px && ln.pal == last.pal &&
+     * (its page outlives this line with four pages and more: HDMI_LUT_LEAD) */
+    if (TL_PAGES >= 4 && l == last_line + 1 && row == last_row && ln.px == last.px && ln.pal == last.pal &&
         ln.w == last.w && ln.fmt == last.fmt && ln.xscale == last.xscale && ln.flags == last.flags) {
         const uint16_t *prev = hdmi_lut_items((slot + 3) & 3);
         memcpy(it + tl.L.blank, prev + tl.L.blank, (size_t)(tl.L.line - tl.L.blank) * 2);
@@ -1455,9 +1455,7 @@ static uint32_t __not_in_flash_func(be_lines)(void) { return hdmi_lut_lines() + 
 static uint32_t be_late(void) { return hdmi_lut_late; }
 static uint32_t be_stalls(void) { return hdmi_lut_stalls; }
 static uint32_t be_build_us(void) { return hdmi_lut_build_us; }
-static uint32_t be_formats(void) {
-    return 1u << FRANK_PX_PAL8 | 1u << FRANK_PX_PAL4 | (TL_DIRECT ? 1u << FRANK_PX_RGB444 | 1u << FRANK_PX_RGB555 : 0u);
-}
+static uint32_t be_formats(void) { return TL_FORMATS; }
 static bool __not_in_flash_func(be_pump)(void) {
     if (reconf_pending) do_reconf();
     return hdmi_lut_pump();

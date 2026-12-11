@@ -66,8 +66,9 @@ scale, a kernel per format and scale in SRAM), the HDMI packets shared with HSTX
 (`hstx_packet.c`), the entry window at ORIGIN(RAM) through `ld/frank_ram_first.ld`,
 `frank_video_pump()` (the example's `frank_video_run` calls it), `frank_video_set_colour_snap`,
 `frank_video_spare`, `frank_video_stalled_lines` and `frank_video_build_us` for a firmware's
-PERF line, the three knobs (`FRANK_HDMI_LUT_PAGES` 1 / 3..5, `_DIRECT`, `_PAIRS`; the sizes
-in `building.md`), `tests/tmds_lut_test.c` on the host at the three settings and both lane
+PERF line, the knobs (`FRANK_HDMI_LUT_PAGES` 1 / 3..5, `_DIRECT`, `_PAIRS`, `_PIC_W`,
+`_SCALES`, `_FORMATS`; the sizes in `building.md`: the full setting overflowed PICO_DV's
+RAM by 8 KB against `video_pio.c`'s 11 KB heap, pico-amiga's setting fits), `tests/tmds_lut_test.c` on the host at the three settings and both lane
 orders (every format, scale, dimming and window against a plain encoder; the fixed entries
 at four polarities; every catalogue row laid out at the four clocks). The catalogue's LUT
 rule: hsync 44 and a back porch of 10 as HSTX, every horizontal field even (a slot is two

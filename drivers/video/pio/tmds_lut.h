@@ -34,6 +34,11 @@
  *   PAIRS        two different colours in one slot (tab_mix, 12 KB): hires
  *                lines (xscale 1) and the x3 / x1.5 scales; off: such a slot
  *                shows its left pixel doubled
+ *   PIC_W        the widest picture a page holds (a page is a colour a slot:
+ *                8 bytes a pixel a page); default the widest line
+ *   SCALES       the scales built (a mask: x1, x2, x3, x4, x1.5), FORMATS the
+ *                formats (PAL8, PAL4, RGB444, RGB555): a kernel each, ~500
+ *                bytes of SRAM; a line in another is border
  *
  * A line in slots (tl_layout_t, from the mode's row): the front porch [0, fp),
  * hsync [fp, sync_end) with the island at its start (22 slots: 4 of preamble,
@@ -61,6 +66,18 @@
 #ifndef FRANK_HDMI_LUT_PAIRS
 #define FRANK_HDMI_LUT_PAIRS 1
 #endif
+/* the widest picture a page must hold (output pixels; 0: the widest line) */
+#ifndef FRANK_HDMI_LUT_PIC_W
+#define FRANK_HDMI_LUT_PIC_W 0
+#endif
+/* the scales built (bit 0 x1, 1 x2, 2 x3, 3 x4, 4 x1.5) and the formats
+ * (bit FRANK_PX_*): a kernel each, in SRAM; a line in another is border */
+#ifndef FRANK_HDMI_LUT_SCALES
+#define FRANK_HDMI_LUT_SCALES 0x1f
+#endif
+#ifndef FRANK_HDMI_LUT_FORMATS
+#define FRANK_HDMI_LUT_FORMATS 0xf
+#endif
 #if FRANK_HDMI_LUT_PAGES < 1 || FRANK_HDMI_LUT_PAGES > 5 || FRANK_HDMI_LUT_PAGES == 2
 #error "frank-sdk: FRANK_HDMI_LUT_PAGES is 1 (one key space a frame) or 3..5 (a page a line)"
 #endif
@@ -68,10 +85,15 @@
 #define TL_PER_LINE (TL_PAGES >= 3)
 #define TL_DIRECT   (TL_PER_LINE && FRANK_HDMI_LUT_DIRECT)
 #define TL_PAIRS    (TL_PER_LINE && FRANK_HDMI_LUT_PAIRS)
+#define TL_SCALES   (FRANK_HDMI_LUT_SCALES)
+#define TL_FORMATS  (FRANK_HDMI_LUT_FORMATS & (TL_DIRECT ? 0xf : 0x3))
 
 /* the widest line (FRANK_VIDEO_MAX_W, at most the widest PIO row: 1440) */
 #define TL_MAX_W    (FRANK_VIDEO_MAX_W > 1440 ? 1440 : FRANK_VIDEO_MAX_W)
-#define TL_PAGE     (TL_MAX_W / 2)            /* a page: a colour a picture slot */
+/* a page: a colour a picture slot, of the widest picture (a wider window's
+ * line ends in border once the page is full) */
+#define TL_PIC_W    (FRANK_HDMI_LUT_PIC_W > 0 && FRANK_HDMI_LUT_PIC_W < TL_MAX_W ? FRANK_HDMI_LUT_PIC_W : TL_MAX_W)
+#define TL_PAGE     (TL_PIC_W / 2)
 #define TL_LINE_MAX (TL_MAX_W / 2 + 144)      /* slots a line: the widest blanking is 288 px */
 #define TL_ISLAND_N 22
 #define TL_PK_N     5
@@ -366,7 +388,10 @@ TL_FN void tl_enc_pair(tl_t *t, uint32_t cur, uint32_t a, uint32_t b) {
             key = k_;                                            \
             uint32_t m_ = map[k_];                               \
             if ((m_ ^ tag) >= 0x400u) {                          \
-                if (n >= TL_PAGE) return -1;                     \
+                if (n >= TL_PAGE) {                              \
+                    tl_fill(dst, s, w, TL_E_BORDER);             \
+                    return -1;                                   \
+                }                                                \
                 m_ = tag | (uint32_t)n;                          \
                 map[k_] = (uint16_t)m_;                          \
                 ENC;                                             \
@@ -429,27 +454,77 @@ TL_FN void tl_enc_pair(tl_t *t, uint32_t cur, uint32_t a, uint32_t b) {
 #define TL_COLD(i) (i)
 #define TL_IDX555(a) tl_dim((((const uint16_t *)px)[a] >> 1 & 0xfu) << 8 | (((const uint16_t *)px)[a] >> 6 & 0xfu) << 4 | (((const uint16_t *)px)[a] >> 11 & 0xfu), flags)
 
-#define TL_KERNELS(FMT, IDX, COL, PAIR_IDX)                                  \
-    TL_KERNEL(tl_k_##FMT##_x2, TL_A_X2, TL_B_X2, IDX, COL, PAIR_IDX)        \
-    TL_KERNEL(tl_k_##FMT##_x1, TL_A_X1, TL_B_X1, IDX, COL, PAIR_IDX)        \
-    TL_KERNEL(tl_k_##FMT##_x3, TL_A_X3, TL_B_X3, IDX, COL, PAIR_IDX)        \
-    TL_KERNEL(tl_k_##FMT##_x4, TL_A_X4, TL_B_X4, IDX, COL, PAIR_IDX)        \
-    TL_KERNEL(tl_k_##FMT##_x3_2, TL_A_X3_2, TL_B_X3_2, IDX, COL, PAIR_IDX)
+/* a kernel per scale in TL_SCALES, and NULL in the table for the others */
+#if TL_SCALES & 1
+#define TL_KERNEL_X1(FMT, IDX, COL, P) TL_KERNEL(tl_k_##FMT##_x1, TL_A_X1, TL_B_X1, IDX, COL, P)
+#define TL_K_X1(FMT) tl_k_##FMT##_x1
+#else
+#define TL_KERNEL_X1(FMT, IDX, COL, P)
+#define TL_K_X1(FMT) NULL
+#endif
+#if TL_SCALES & 2
+#define TL_KERNEL_X2(FMT, IDX, COL, P) TL_KERNEL(tl_k_##FMT##_x2, TL_A_X2, TL_B_X2, IDX, COL, P)
+#define TL_K_X2(FMT) tl_k_##FMT##_x2
+#else
+#define TL_KERNEL_X2(FMT, IDX, COL, P)
+#define TL_K_X2(FMT) NULL
+#endif
+#if TL_SCALES & 4
+#define TL_KERNEL_X3(FMT, IDX, COL, P) TL_KERNEL(tl_k_##FMT##_x3, TL_A_X3, TL_B_X3, IDX, COL, P)
+#define TL_K_X3(FMT) tl_k_##FMT##_x3
+#else
+#define TL_KERNEL_X3(FMT, IDX, COL, P)
+#define TL_K_X3(FMT) NULL
+#endif
+#if TL_SCALES & 8
+#define TL_KERNEL_X4(FMT, IDX, COL, P) TL_KERNEL(tl_k_##FMT##_x4, TL_A_X4, TL_B_X4, IDX, COL, P)
+#define TL_K_X4(FMT) tl_k_##FMT##_x4
+#else
+#define TL_KERNEL_X4(FMT, IDX, COL, P)
+#define TL_K_X4(FMT) NULL
+#endif
+#if TL_SCALES & 16
+#define TL_KERNEL_X3_2(FMT, IDX, COL, P) TL_KERNEL(tl_k_##FMT##_x3_2, TL_A_X3_2, TL_B_X3_2, IDX, COL, P)
+#define TL_K_X3_2(FMT) tl_k_##FMT##_x3_2
+#else
+#define TL_KERNEL_X3_2(FMT, IDX, COL, P)
+#define TL_K_X3_2(FMT) NULL
+#endif
+#define TL_KERNELS(FMT, IDX, COL, PAIR_IDX)  \
+    TL_KERNEL_X2(FMT, IDX, COL, PAIR_IDX)    \
+    TL_KERNEL_X1(FMT, IDX, COL, PAIR_IDX)    \
+    TL_KERNEL_X3(FMT, IDX, COL, PAIR_IDX)    \
+    TL_KERNEL_X4(FMT, IDX, COL, PAIR_IDX)    \
+    TL_KERNEL_X3_2(FMT, IDX, COL, PAIR_IDX)
+#define TL_K_NONE {NULL, NULL, NULL, NULL, NULL}
+#if TL_FORMATS & 1
 TL_KERNELS(pal8, TL_IDX8, TL_COL8, TL_PAIR_IDX)
+#define TL_K_ROW_PAL8 TL_K_ROW(pal8)
+#else
+#define TL_K_ROW_PAL8 TL_K_NONE
+#endif
+#if TL_FORMATS & 2
 TL_KERNELS(pal4, TL_IDX4, TL_COL4, 16)
-#if TL_DIRECT
+#define TL_K_ROW_PAL4 TL_K_ROW(pal4)
+#else
+#define TL_K_ROW_PAL4 TL_K_NONE
+#endif
+#if TL_FORMATS & 4
 TL_KERNELS(rgb444, TL_IDX444, TL_COLD, 0)
+#define TL_K_ROW_RGB444 TL_K_ROW(rgb444)
+#else
+#define TL_K_ROW_RGB444 TL_K_NONE
+#endif
+#if TL_FORMATS & 8
 TL_KERNELS(rgb555, TL_IDX555, TL_COLD, 0)
+#define TL_K_ROW_RGB555 TL_K_ROW(rgb555)
+#else
+#define TL_K_ROW_RGB555 TL_K_NONE
 #endif
 
 typedef int (*tl_kernel_fn)(tl_t *, uint16_t *, int, const void *, const uint16_t *, uint32_t, uint32_t, uint32_t, int, uint32_t);
-#define TL_K_ROW(FMT) {tl_k_##FMT##_x1, tl_k_##FMT##_x2, tl_k_##FMT##_x3, tl_k_##FMT##_x4, tl_k_##FMT##_x3_2}
-static const tl_kernel_fn tl_kernels[][5] = {
-    TL_K_ROW(pal8), TL_K_ROW(pal4),
-#if TL_DIRECT
-    TL_K_ROW(rgb444), TL_K_ROW(rgb555),
-#endif
-};
+#define TL_K_ROW(FMT) {TL_K_X1(FMT), TL_K_X2(FMT), TL_K_X3(FMT), TL_K_X4(FMT), TL_K_X3_2(FMT)}
+static const tl_kernel_fn tl_kernels[4][5] = {TL_K_ROW_PAL8, TL_K_ROW_PAL4, TL_K_ROW_RGB444, TL_K_ROW_RGB555};
 
 /* the line's colours into the picture slots, each new one encoded into page
  * `page` (a page a line) or the frame's one page. frame_pal: the palette a
@@ -461,20 +536,19 @@ static inline bool tl_active(tl_t *t, uint16_t *it, int page, const frank_line_t
     const bool x3_2 = ln->xscale == FRANK_XSCALE_3_2;
     const int xs = x3_2 ? 1 : ln->xscale;
     const uint16_t *pal = ln->pal ? (const uint16_t *)ln->pal : frame_pal;
-    const bool direct = ln->fmt == FRANK_PX_RGB444 || ln->fmt == FRANK_PX_RGB555;
-    if (direct && !TL_DIRECT) return false;
     if (ln->fmt > FRANK_PX_RGB555 || !ln->w || (xs != 1 && xs != 2 && xs != 3 && xs != 4)) return false;
+    const tl_kernel_fn k = tl_kernels[ln->fmt][x3_2 ? 4 : xs - 1];
+    if (!k) return false;   /* a format or scale this build left out */
     /* what the line has past src_x, in slots */
     const int have = (x3_2 ? (int)ln->w * 3 / 2 : (int)ln->w * xs) - L->src_x;
     int w = have > 0 ? have / 2 : 0;
     if (w > L->pic_w) w = L->pic_w;
     tl_fill(dst, w, L->pic_w, TL_E_BORDER);
     if (!w) return true;
-    const tl_kernel_fn k = tl_kernels[ln->fmt][x3_2 ? 4 : xs - 1];
 #if TL_PER_LINE
     tl_reset(t);
     const int n = k(t, dst, w, ln->px, pal, ln->flags, (uint32_t)L->src_x, (uint32_t)(TL_FIXED + page * TL_PAGE), 0, 0);
-    (void)n;   /* a page holds a line's slots: never full */
+    (void)n;   /* a page holds a line's slots (-1, the rest border, only past FRANK_HDMI_LUT_PIC_W) */
 #else
     (void)page;
     if (ln->pal != t->last_pal) {   /* another palette: the keys mean other colours */

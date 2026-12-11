@@ -182,10 +182,12 @@ endif()
 # with a palette per line, 4096 colours, the audio islands; opt-in on the PIO boards
 # (pio stays their default until it has been measured at hdmi_pio's size:
 # docs/migrations/video-v2.md), and the way to run the catalogue on a PIO board.
-# Its SRAM is set by three knobs (docs/building.md): the entry window of
-# FRANK_HDMI_LUT_PAGES pages (1: one palette a frame, 3..5: a page a line), the
-# colour map for RGB444 / RGB555 lines (FRANK_HDMI_LUT_DIRECT) and the tables for
-# two colours in one slot, hires lines and the x3 / x1.5 scales (FRANK_HDMI_LUT_PAIRS).
+# Its SRAM is set by its knobs (docs/building.md): the entry window of
+# FRANK_HDMI_LUT_PAGES pages (1: one palette a frame, 3..5: a page a line) of the
+# widest picture (FRANK_HDMI_LUT_PIC_W), the colour map for RGB444 / RGB555 lines
+# (FRANK_HDMI_LUT_DIRECT), the tables for two colours in one slot, hires lines and
+# the x3 / x1.5 scales (FRANK_HDMI_LUT_PAIRS), and the kernels built: one per
+# scale (FRANK_HDMI_LUT_SCALES) and format (FRANK_HDMI_LUT_FORMATS) in SRAM.
 set(FRANK_HDMI_BACKEND "${FRANK_BOARD_VIDEO_BACKEND}" CACHE STRING "HDMI back-end: hstx, pio, lut or murm")
 set_property(CACHE FRANK_HDMI_BACKEND PROPERTY STRINGS hstx pio lut murm)
 if(FRANK_HDMI_BACKEND STREQUAL "hstx" AND NOT FRANK_BOARD_VIDEO_BACKEND STREQUAL "hstx")
@@ -197,7 +199,44 @@ endif()
 set(FRANK_HDMI_LUT_PAGES 5 CACHE STRING "LUT HDMI: pages of the entry window (1, or 3..5: a page a line)")
 option(FRANK_HDMI_LUT_DIRECT "LUT HDMI: RGB444 / RGB555 lines (the colour map, 8 KB)" ON)
 option(FRANK_HDMI_LUT_PAIRS "LUT HDMI: two colours in a slot (hires lines, x3 / x1.5; 12 KB of tables)" ON)
+set(FRANK_HDMI_LUT_PIC_W 0 CACHE STRING "LUT HDMI: the widest picture a page holds, output pixels (0: the widest line, FRANK_VIDEO_MAX_W)")
+set(FRANK_HDMI_LUT_SCALES "1;2;3;4;1.5" CACHE STRING "LUT HDMI: the scales built (a kernel each in SRAM), of 1 2 3 4 1.5")
+set(FRANK_HDMI_LUT_FORMATS "pal8;pal4;rgb444;rgb555" CACHE STRING "LUT HDMI: the line formats built (a kernel each per scale)")
 if(FRANK_HDMI_BACKEND STREQUAL "lut")
+    set(_lut_scales 0)
+    foreach(_s IN LISTS FRANK_HDMI_LUT_SCALES)
+        if(_s STREQUAL "1")
+            math(EXPR _lut_scales "${_lut_scales} | 1")
+        elseif(_s STREQUAL "2")
+            math(EXPR _lut_scales "${_lut_scales} | 2")
+        elseif(_s STREQUAL "3")
+            math(EXPR _lut_scales "${_lut_scales} | 4")
+        elseif(_s STREQUAL "4")
+            math(EXPR _lut_scales "${_lut_scales} | 8")
+        elseif(_s STREQUAL "1.5")
+            math(EXPR _lut_scales "${_lut_scales} | 16")
+        else()
+            message(FATAL_ERROR "frank-sdk: FRANK_HDMI_LUT_SCALES: '${_s}' is not a scale (1 2 3 4 1.5)")
+        endif()
+    endforeach()
+    set(_lut_formats 0)
+    foreach(_f IN LISTS FRANK_HDMI_LUT_FORMATS)
+        string(TOLOWER "${_f}" _f)
+        if(_f STREQUAL "pal8")
+            math(EXPR _lut_formats "${_lut_formats} | 1")
+        elseif(_f STREQUAL "pal4")
+            math(EXPR _lut_formats "${_lut_formats} | 2")
+        elseif(_f STREQUAL "rgb444")
+            math(EXPR _lut_formats "${_lut_formats} | 4")
+        elseif(_f STREQUAL "rgb555")
+            math(EXPR _lut_formats "${_lut_formats} | 8")
+        else()
+            message(FATAL_ERROR "frank-sdk: FRANK_HDMI_LUT_FORMATS: '${_f}' is not a format (pal8 pal4 rgb444 rgb555)")
+        endif()
+    endforeach()
+    if(_lut_scales EQUAL 0 OR _lut_formats EQUAL 0)
+        message(FATAL_ERROR "frank-sdk: the LUT needs a scale and a format (FRANK_HDMI_LUT_SCALES, FRANK_HDMI_LUT_FORMATS)")
+    endif()
     if(FRANK_HDMI_LUT_DIRECT)
         set(_lut_direct 1)
     else()
@@ -210,7 +249,8 @@ if(FRANK_HDMI_BACKEND STREQUAL "lut")
     endif()
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_HDMI_LUT=1
         FRANK_HDMI_LUT_PAGES=${FRANK_HDMI_LUT_PAGES} FRANK_HDMI_LUT_DIRECT=${_lut_direct}
-        FRANK_HDMI_LUT_PAIRS=${_lut_pairs})
+        FRANK_HDMI_LUT_PAIRS=${_lut_pairs} FRANK_HDMI_LUT_PIC_W=${FRANK_HDMI_LUT_PIC_W}
+        FRANK_HDMI_LUT_SCALES=${_lut_scales} FRANK_HDMI_LUT_FORMATS=${_lut_formats})
 endif()
 # DVI on the HDMI back-end (hstx or pio), as murm386's HSTX driver does it: the
 # same lines with nothing of HDMI's in them, so no HDMI sound. Without it the

@@ -25,3 +25,6 @@ frank_lut_test(tmds_lut_test FRANK_VIDEO_MAX_W=1440)
 frank_lut_test(tmds_lut_test_z0 FRANK_VIDEO_HDMI_RGB_NOT_BGR=0 FRANK_VIDEO_HDMI_INVERT_PAIRS=0)
 frank_lut_test(tmds_lut_test_speccy FRANK_HDMI_LUT_PAGES=5 FRANK_HDMI_LUT_DIRECT=0 FRANK_HDMI_LUT_PAIRS=1)
 frank_lut_test(tmds_lut_test_small FRANK_HDMI_LUT_PAGES=1)
+# pico-amiga's setting: 4 pages of a 720-pixel picture, x1 / x2, no RGB555
+frank_lut_test(tmds_lut_test_amiga FRANK_VIDEO_MAX_W=800 FRANK_HDMI_LUT_PAGES=4 FRANK_HDMI_LUT_PIC_W=720
+    FRANK_HDMI_LUT_SCALES=3 FRANK_HDMI_LUT_FORMATS=7)

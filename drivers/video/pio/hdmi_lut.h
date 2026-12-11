@@ -30,7 +30,11 @@
 /* lines built ahead of the one the DMA has begun: the slack a build has is
  * LEAD lines. 3 with four pages and more (a page is reused LEAD + 2 lines
  * after its own, and the line that copied it has gone out); 2 with three. */
-#define HDMI_LUT_LEAD (TL_PAGES >= 4 || TL_PAGES == 1 ? 3 : 2)
+/* lines built ahead of the one the DMA begins: three where the pages allow
+ * (a page is rewritten LEAD + 1 lines after its own; a row's second line
+ * copies its first's numbers, so that page must outlive one more: 5 pages),
+ * two with 4 (copying still) or 3 (no copying) */
+#define HDMI_LUT_LEAD (TL_PAGES >= 5 || TL_PAGES == 1 ? 3 : 2)
 
 /* line `l` (a running count from the start), at vertical position `v`, into
  * `items` (TL_LINE_MAX slots): ring slot `slot` = l & 3. Runs on the video

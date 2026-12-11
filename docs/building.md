@@ -40,7 +40,10 @@ frank_firmware(myfw)                          # the platform, linker script, con
 | `FRANK_VIDEO_OUT` | `hdmi`, `vga`, `composite` (504 MHz only: [why](gotchas/composite-504-only.md); M1P1, M2P1: 252 MHz bring-up) | `hdmi` |
 | `FRANK_VGA_BACKEND` | `hstx` (DispHSTX, GPIO12-19), `pio` (any pins) | `hstx` where the ladder is on GPIO12-19, else `pio` |
 | `FRANK_HDMI_BACKEND` | `hstx`, `pio`, `lut` (PIO HDMI by lookup, pico-amiga's `video_pio.c`: the whole catalogue, window, line formats and HDMI sound on a PIO board; `frank_video_pump()` on the video core builds the lines; its SRAM by the three knobs below), `murm` (plain DVI over PIO, murm386's: for older DVI monitors; no HDMI sound, 320x240 only, clk_sys 252, 378 or 504 MHz) | the board's (PIO is the only one off GPIO12-19; `lut` is opt-in there until it has been measured at `pio`'s size: [migrations/video-v2.md](migrations/video-v2.md)) |
-| `FRANK_HDMI_LUT_PAGES` | `1`, `3`, `4`, `5`: pages of the LUT's entry window. `1`: one key space a frame, PAL8 / PAL4 by index on the frame palette (or a line's, re-encoded when the pointer changes), no direct colour, no pairs (the small firmware); `3..5`: a page a line, every line's own colours (5 outlives the four line buffers; 3 keeps every row's two lines built, 4 copies them) | 5 |
+| `FRANK_HDMI_LUT_PAGES` | `1`, `3`, `4`, `5`: pages of the LUT's entry window. `1`: one key space a frame, PAL8 / PAL4 by index on the frame palette (or a line's, re-encoded when the pointer changes), no direct colour, no pairs (the small firmware); `3..5`: a page a line, every line's own colours, built three lines ahead with 5 pages and two with 4 or 3 (a row's second line copies its first's numbers with 4 and more; with 3 it is built again) | 5 |
+| `FRANK_HDMI_LUT_PIC_W` | the widest picture (output pixels) a page holds: a page is a colour a slot, 8 bytes a pixel; a wider window's line ends in border once its page is full | 0: the widest line (`FRANK_VIDEO_MAX_W`) |
+| `FRANK_HDMI_LUT_SCALES`, `FRANK_HDMI_LUT_FORMATS` | the scales (of `1;2;3;4;1.5`) and line formats (of `pal8;pal4;rgb444;rgb555`) the LUT builds: a kernel each per pair, about 500 bytes of SRAM; a line in another shows as border, `frank_video_formats()` names the formats | all |
+| `FRANK_HDMI_AUDIO_RING` (a compile definition) | the HDMI audio ring's frames, a power of two (4 bytes each) | 1024 (21 ms at 48 kHz) |
 | `FRANK_HDMI_LUT_DIRECT` | `ON`, `OFF`: RGB444 / RGB555 lines on the LUT (the map keyed by colour: 4096 keys and 64x64 pairs, 8.5 KB; `OFF`: a 1 KB map, PAL8 / PAL4 only, `frank_video_formats()` says so) | ON |
 | `FRANK_HDMI_LUT_PAIRS` | `ON`, `OFF`: two different colours in one slot of the LUT (`tab_mix`, 12 KB): hires lines (`xscale` 1) and the x3 / x1.5 scales; `OFF`: such a slot shows its left pixel doubled | ON |
 | `FRANK_HDMI_DVI` | `ON`, `OFF` | `OFF`: plain DVI from power-on, the HDMI link only while the sound is on HDMI (`frank_audio`); DEL held in the first 6 s after boot forces DVI for that boot (`frank_input_poll`); `ON`: the HDMI back-end (hstx or pio) in plain DVI for good, no HDMI sound: the same lines with no data islands, preambles or guard bands (DnCraptor's murm386 HSTX driver), every mode and clock of the back-end |
@@ -58,10 +61,13 @@ default 800 has a window of 34 KB at 5 pages, 12 KB at 1, and 4 KB of line buffe
 | pico-speccy's (5 pages, no direct, pairs) | 60.3 KB | 1.4 KB | 16.2 KB | 6.8 KB | 85.7 KB | 408.1 KB |
 | 5 pages, no direct, no pairs | 60.3 KB | 1.4 KB | 4.2 KB | 6.8 KB | 73.7 KB | 396.1 KB |
 | 1 page | 15.3 KB | 1.9 KB | 4.2 KB | 6.8 KB | 29.2 KB | 351.6 KB |
+| pico-amiga's (4 pages of a 720-pixel picture, direct, pairs; x1 / x2, PAL8 / PAL4 / RGB444) | 26.5 KB | 8.9 KB | 16.2 KB | 6.8 KB | 59.5 KB | 382.1 KB |
 
-The same example on `pio` (hdmi_pio) is 327.5 KB of `.bss`, on `hstx` 359.3 KB. The 1-page
-LUT's code in SRAM is 10.1 KB against the full setting's 15.7 KB (the kernels per format
-and scale).
+The same example on `pio` (hdmi_pio) is 327.5 KB of `.bss`, on `hstx` 359.3 KB. The LUT's
+code in SRAM is 15.7 KB at the full setting (20 kernels), 10.1 KB at 1 page and 9.3 KB at
+pico-amiga's six kernels. pico-amiga's PICO_DV build, whose heap is the SDK's floor
+(its `check-release.sh` fails below 8 KB), fits with the four knobs set and
+`FRANK_HDMI_AUDIO_RING` 512, where the full setting overflowed its RAM by 8 KB.
 
 The host tests of the SDK's pure-C parts (the mode catalogue, the LUT's line builder
 against a plain TMDS encoder, at the three knob settings and both lane orders): `cmake -S

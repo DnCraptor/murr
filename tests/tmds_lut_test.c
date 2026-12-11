@@ -203,6 +203,7 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
         w.x = (int16_t)((rnd() % 20) * 2);
         w.w = (int16_t)(((rnd() % 340) + 20) * 2);
         if (w.x + w.w > 720) w.w = (int16_t)(720 - w.x);
+        if (w.w > TL_PIC_W) w.w = TL_PIC_W;   /* a page holds the widest picture's slots */
         w.src_x = (int16_t)((n & 32) ? (rnd() % 40) * 2 : 0);
         w.border = (uint16_t)(rnd() & 0xfff);
         tl_window(&t, &w);
@@ -214,8 +215,9 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
         tl_island_fixed(&t, items, TL_PK_NULL, vsync);
         tl_active_border(&t, items, true);
         const bool took = tl_active(&t, items, page, &ln, frame_pal);
-        const bool direct = ln.fmt == FRANK_PX_RGB444 || ln.fmt == FRANK_PX_RGB555;
-        CHECK(took == (TL_DIRECT || !direct), "line %d: fmt %d took %d", n, ln.fmt, took);
+        const int sc_bit = ln.xscale == FRANK_XSCALE_3_2 ? 16 : 1 << (ln.xscale - 1);
+        const bool built = (TL_FORMATS >> ln.fmt & 1) && (TL_SCALES & sc_bit);
+        CHECK(took == built, "line %d: fmt %d x%d took %d", n, ln.fmt, ln.xscale, took);
         if (!took) {
             tl_active_border(&t, items, false);
             refused++;
@@ -275,7 +277,7 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
         CHECK(t.n <= TL_PAGE, "line %d: %d entries", n, t.n);
 #endif
     }
-    printf("  %d lines, %d refused (direct colour without the map), %d mixed slots\n", lines, refused, paired);
+    printf("  %d lines, %d refused (a format or scale left out), %d mixed slots\n", lines, refused, paired);
     return lines;
 }
 
