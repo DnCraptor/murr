@@ -593,7 +593,15 @@ void frank_safe_mode_if_hung(void) {
 #define FRANK_CORE1_STACK (16 * 1024)
 #endif
 #endif
+/* FRANK_CORE1_STACK_SECTION: the stack in a section of the firmware's choosing
+ * instead of .bss - ".scratch_y.core1_stack" puts 4 KB of it in SCRATCH_Y, a
+ * bank nothing else uses (pico-amiga: 4 KB of main RAM back for its heap).
+ * Not SCRATCH_X: the HSTX scanout's IRQ code runs from there. */
+#ifdef FRANK_CORE1_STACK_SECTION
+static uint32_t __attribute__((section(FRANK_CORE1_STACK_SECTION))) core1_stack[FRANK_CORE1_STACK / 4];
+#else
 static uint32_t core1_stack[FRANK_CORE1_STACK / 4];
+#endif
 
 void frank_launch_core1(void (*entry)(void)) {
     for (unsigned i = 0; i < FRANK_CORE1_STACK / 4; i++) core1_stack[i] = 0x57AC57ACu;

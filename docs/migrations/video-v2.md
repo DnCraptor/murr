@@ -10,9 +10,14 @@ PAL8 / PAL4 / RGB444 / RGB555, dimming, 32 / 44.1 / 48 kHz), `~C mode N~` in
 on `frank_video` (its `src/pico/video_frank.c`, the SDK a submodule), **bench-verified
 on m2p2 (MURM2 + Pico 2) 2026-12-11: picture and HDMI sound in 720x576@50**, which also
 settles the RAW_REPEAT question (psx_video's lists run there); the rest of the menu's
-modes, scanlines and the picture position checked there too the same day. Not yet: the
-existing examples' captured frames on every HSTX board, the platform move
-(`frank_firmware()`, a separate step by the owner's decision). The text below is the proposal as
+modes, scanlines and the picture position checked there too the same day. The platform move
+followed (2026-12-11): pico-amiga is on `frank_firmware()` as a run-time board (the card's
+clock and PSRAM speed through `frank_clocks_apply` / `frank_psram_init_cs`, no PSRAM
+heap, `FRANK_CONSOLE none`), with its two linker fragments through
+`frank_linker_fragments()`, an 8 KB main stack and core 1's 4 KB in SCRATCH_Y
+(`FRANK_CORE1_STACK_SECTION`), `frank_watchdog_stop()` after `frank_boot_ok()`; it
+builds for MURM2, PICO_PC and PICO_DV, the bench check is pending. Not yet: the existing
+examples' captured frames on every HSTX board. The text below is the proposal as
 written; where the code deviates it says so in `frank/video.h` (the window in output
 pixels with the line's own `xscale`, no `xscale2`).
 Written from a reading of frank-sdk at 934e6f8 (2026-12-10, version.txt 0.1.0, no tags

@@ -1,6 +1,11 @@
 # frank-sdk's other drivers against pico-amiga and pico-speccy
 
-Status: **survey with the owner's decisions (2026-12-10).** Read from frank-sdk at 934e6f8
+Status: **survey with the owner's decisions (2026-12-10); the platform move done
+(2026-12-11, branch `video-v2`): pico-amiga on `frank_firmware()`, items 4 (core 1's stack
+size and section as compile definitions) and 5 (`frank_boot_ok()` before the ROM and the
+disks, then `frank_watchdog_stop()`) settled; the SD high speed (1), the audio rate (2),
+the volume (3), the PCM5122 order (6: pico-amiga keeps its own audio drivers for now) and
+the W / WS modifier still open.** Read from frank-sdk at 934e6f8
 (`drivers/{storage,audio,input,rtc,link}`, `platform/`, `ld/memmap_frank.ld`,
 `docs/provenance.md`, `docs/inventory.md`, `docs/gotchas/`), pico-amiga 16629c5
 (`src/pico/`: `psram.c`, `clock.c`, `audio_out.c`, `hdmi_audio.c`, `input*.cpp`,

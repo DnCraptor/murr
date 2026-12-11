@@ -120,7 +120,10 @@ bool frank_crash_screen(const frank_crash_t *c, int seconds_left);
 /* Core 1 on a stack in main RAM (FRANK_CORE1_STACK, 16 KB on RP2350, 8 KB on
  * RP2040; a compile definition of the firmware's sets another: pico-amiga's
  * 4 KB, its scanout and renderer measured there): SCRATCH_X is left to
- * time-critical code. */
+ * time-critical code (the HSTX scanout's IRQ runs from it).
+ * FRANK_CORE1_STACK_SECTION names a section for it instead:
+ * ".scratch_y.core1_stack" is the free SCRATCH_Y bank, 4 KB at most
+ * (pico-amiga, for its heap). */
 void frank_launch_core1(void (*entry)(void));
 unsigned frank_core1_stack_used(void);
 
