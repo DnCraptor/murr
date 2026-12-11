@@ -19,6 +19,8 @@
  *   ~C aspect N~        the AVI InfoFrame says 4:3 (0) or 16:9 (1)
  *   ~C hz~              lines and frames a second, measured over 2 s from frank_video_lines()
  *   ~C cycle S~         every S seconds the next mode the clock allows (0: stop)
+ * A strip at the bottom of the picture names the mode and the settings, so
+ * that the monitor says what it shows.
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: MIT
@@ -65,6 +67,83 @@ static void box(int bx, int by, bool on) {
     for (int y = by; y < by + 24; y++)
         for (int x = bx; x < bx + 24; x++)
             fb[y][x] = on ? 255 : (y < 160 ? (uint8_t)(x / 40) : (uint8_t)(16 + x / 5));
+}
+
+/* ---- the status strip: the mode and the settings, written into the picture
+ * (a 5x7 font, two lines at the bottom), so that the monitor says what it
+ * shows. The box does not go there. ---- */
+#define STRIP_H 22
+#define STRIP_Y (FRANK_VIDEO_H - STRIP_H)
+static const uint8_t font5x7[][7] = {
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},   /* 0 1 */
+    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},   /* 2 3 */
+    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},   /* 4 5 */
+    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},   /* 6 7 */
+    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},   /* 8 9 */
+    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},   /* A B */
+    {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}, {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C},   /* C D */
+    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}, {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},   /* E F */
+    {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}, {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},   /* G H */
+    {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C},   /* I J */
+    {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}, {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},   /* K L */
+    {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}, {0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11},   /* M N */
+    {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},   /* O P */
+    {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}, {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},   /* Q R */
+    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}, {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},   /* S T */
+    {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},   /* U V */
+    {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}, {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},   /* W X */
+    {0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},   /* Y Z */
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}, {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00},   /* . : */
+    {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10}, {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E},   /* / @ */
+    {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},   /* - space */
+};
+
+static int glyph(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c >= 'A' && c <= 'Z') return 10 + c - 'A';
+    switch (c) {
+    case '.': return 36;
+    case ':': return 37;
+    case '/': return 38;
+    case '@': return 39;
+    case '-': return 40;
+    default: return 41;
+    }
+}
+
+static void text(int x, int y, const char *s) {
+    for (; *s && x + 5 <= FRANK_VIDEO_W; s++, x += 6) {
+        const uint8_t *g = font5x7[glyph(*s)];
+        for (int r = 0; r < 7; r++)
+            for (int c = 0; c < 5; c++)
+                if (g[r] & (0x10 >> c)) fb[y + r][x + c] = 0;   /* white */
+    }
+}
+
+static volatile uint8_t xs, ys;
+static volatile int fmt, dim;
+static uint32_t fit_ns_now;
+static bool wide_now;
+static unsigned sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
+static const char *xs_name(void);
+
+/* the strip redrawn: black band, two lines of white text */
+static void draw_status(void) {
+    static const char *const fmt_names[] = {"rows", "pal8", "pal4", "rgb444", "rgb555"};
+    const frank_timing_t *t = frank_video_cur_timing();
+    const frank_window_t *w = frank_video_cur_window();
+    char l1[64], l2[64];
+    for (int y = STRIP_Y; y < FRANK_VIDEO_H; y++)
+        for (int x = 0; x < FRANK_VIDEO_W; x++) fb[y][x] = 7;   /* black */
+    const int m = frank_video_mode();
+    snprintf(l1, sizeof l1, "%d %s %ux%u %u.%02uHz VIC%u %s", m, m >= 0 ? frank_mode_name(m) : "own", frank_timing_h_total(t),
+             frank_timing_v_total(t), (unsigned)(frank_timing_refresh_mhz(t) / 1000),
+             (unsigned)(frank_timing_refresh_mhz(t) % 1000 / 10), t->vic, wide_now ? "16:9" : "4:3");
+    snprintf(l2, sizeof l2, "X%s Y%u %s DIM%d FIT%lu %uMHZ W%dX%d", xs_name(), w->yscale, fmt_names[fmt], dim,
+             (unsigned long)fit_ns_now, sys_mhz(), w->w, w->h);
+    text(2, STRIP_Y + 3, l1);
+    text(2, STRIP_Y + 12, l2);
 }
 
 static void core1_main(void) {
@@ -117,11 +196,8 @@ static void cmd_stat(const char *a) {
 }
 
 /* ---- the catalogue (HSTX; elsewhere only mode 0 works) ---- */
-static unsigned sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
-
 /* the scale: xs is the line's xscale (1, 2, 3, 4 or FRANK_XSCALE_3_2), ys
- * the window's yscale */
-static volatile uint8_t xs = 2, ys = 2;
+ * the window's yscale (declared above the strip) */
 static const char *xs_name(void) {
     return xs == FRANK_XSCALE_3_2 ? "1.5" : xs == 1 ? "1" : xs == 3 ? "3" : xs == 4 ? "4" : "2";
 }
@@ -138,7 +214,6 @@ static void print_timing(const char *what) {
 
 static void __not_in_flash_func(line_cb)(uint32_t r, uint32_t sub, frank_line_t *o);
 enum { FMT_ROWS = 0, FMT_PAL8, FMT_PAL4, FMT_RGB444, FMT_RGB555 };
-static volatile int fmt = FMT_ROWS;
 
 /* the 320x240 picture at the scale, centred in the mode, cut where it is
  * bigger (x4 in 1024x768: its middle 256x192; x3 in 800x600: 266x200) */
@@ -195,6 +270,7 @@ static bool select_mode(int m) {
     mode_scale(m);
     if (m != FRANK_MODE_640x480_60 || frank_video_formats()) apply_window();
     print_timing(frank_mode_name(m));
+    draw_status();
     return true;
 }
 
@@ -232,13 +308,13 @@ static void cmd_scale(const char *a) {
     }
     apply_window();
     print_timing("now");
+    draw_status();
 }
 
 /* ---- the line formats: the same picture through the line callback ----
  * fb stays the 8-bit source; for the other formats it is converted once a
  * frame (the main loop) into fb4 (two pixels a byte) or fb16 (RGB444 or
  * BGR555), and the callback hands those lines out. */
-static volatile int dim;
 static uint8_t fb4[FRANK_VIDEO_H][FRANK_VIDEO_W / 2] __attribute__((aligned(4)));
 static uint16_t fb16[FRANK_VIDEO_H][FRANK_VIDEO_W] __attribute__((aligned(4)));
 static uint16_t pal4_12[16];   /* PAL4: the bars and 8 greys */
@@ -329,6 +405,7 @@ static void cmd_fmt(const char *a) {
         return;
     }
     fmt = f;
+    draw_status();
     convert_frame();
     frank_video_set_line_callback(f == FMT_ROWS ? NULL : line_cb);
     printf("fmt %s\n", names[f]);
@@ -339,19 +416,24 @@ static void cmd_dim(const char *a) {
     if (fmt == FMT_ROWS) fmt = FMT_PAL8;
     frank_video_set_line_callback(line_cb);
     printf("dim %d (%s)\n", dim, dim == 2 ? "half" : dim == 1 ? "3/4" : "off");
+    draw_status();
 }
 
 static void cmd_fit(const char *a) {
     const uint32_t ns = (uint32_t)strtoul(a, NULL, 0);
     frank_video_fit_frame(ns);
+    fit_ns_now = ns;
     printf("fit %lu ns\n", (unsigned long)ns);
     print_timing("now");
+    draw_status();
 }
 
 static void cmd_aspect(const char *a) {
     const bool wide = strtol(a, NULL, 0) != 0;
     frank_video_set_aspect_16_9(wide);
+    wide_now = wide;
     printf("aspect %s\n", wide ? "16:9" : "4:3");
+    draw_status();
 }
 
 /* lines and frames a second over 2 s: the refresh as the sink sees it */
@@ -402,6 +484,8 @@ int main(void) {
     /* The example feeds the HDMI ring directly, without frank_audio_init(). */
     frank_video_set_dvi(false);
 #endif
+    xs = ys = 2;
+    draw_status();
     make_palette();
     frank_video_set_row_callback(row);
 #if FRANK_TEST_COMPOSITE_PAL
@@ -438,7 +522,7 @@ int main(void) {
         x += dx;
         y += dy;
         if (x <= 0 || x >= FRANK_VIDEO_W - 24) dx = -dx;
-        if (y <= 0 || y >= FRANK_VIDEO_H - 24) dy = -dy;
+        if (y <= 0 || y >= STRIP_Y - 24) dy = -dy;
         box(x, y, true);
         if (fmt > FMT_PAL8) convert_frame();
     }

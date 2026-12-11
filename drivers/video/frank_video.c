@@ -13,6 +13,8 @@
 #include <string.h>
 
 #include "pico.h"
+#include "pico/time.h"
+#include "hardware/structs/timer.h"
 #include "hardware/sync.h"
 
 #ifndef FRANK_VIDEO_DVI
@@ -674,6 +676,7 @@ bool frank_video_set_crt(int mode, int strength) {
  * are built once where the callback hands back the same line for each. */
 static frank_video_line_fn line_fn;
 static bool builder, started;
+static volatile uint32_t build_max_us;   /* the longest line build (~C video~) */
 static uint16_t pal12[256], pal12_next[256];
 static uint16_t border_line[LINE_W] __attribute__((aligned(4)));
 static frank_window_t window_next;
@@ -684,6 +687,17 @@ static void fill_border(void) {
     uint32_t *d = (uint32_t *)border_line;
     for (int i = 0; i < LINE_W / 2; i++) d[i] = bb;
 }
+
+/* pixels [from, to) of the word-aligned line d set to v, a word at a time */
+static inline void __not_in_flash_func(fill_words)(uint16_t *d, uint32_t from, uint32_t to, uint32_t v) {
+    if (from >= to) return;
+    if (from & 1) d[from++] = (uint16_t)v;
+    uint32_t *q = (uint32_t *)(d + from);
+    const uint32_t vv = v | v << 16;
+    for (; from + 2 <= to; from += 2) *q++ = vv;
+    if (from < to) d[from] = (uint16_t)v;
+}
+
 
 /* the common mode's rows as lines: PAL8 on the frame palette, doubled or
  * (the hi-res mode) 1:1 */
@@ -708,6 +722,7 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
     }
     const uint32_t rel = out_line - (uint32_t)w->y;
     const uint32_t row = (uint32_t)w->src_y + rel / w->yscale, sub = rel % w->yscale;
+    const uint32_t t0 = timer_hw->timerawl;   /* ~C video~: the longest build */
     frank_line_t ln;
     ln.px = NULL;
     ln.pal = ln.pal_odd = NULL;
@@ -751,85 +766,144 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
     const int32_t have = (x3_2 ? (int32_t)ln.w * 3 / 2 : (int32_t)ln.w * (int32_t)xs) - w->src_x;
     if (have <= 0) n = 0;
     else if ((uint32_t)have >> sh < n) n = (uint32_t)have >> sh;
+    /* Every store is a word, two pixels (a 16-bit store costs the same bus
+     * cycle as a 32-bit one, and a 1024-pixel line at x3 must build in well
+     * under its 21 us at 54 MHz): the border runs, the pixels and the
+     * dimming below. dst is word-aligned; left may be odd. */
     const uint32_t border = window.border & 0x0fff;
-    for (uint32_t i = 0; i < left; i++) dst[i] = (uint16_t)border;
-    for (uint32_t i = left + n; i < total; i++) dst[i] = (uint16_t)border;
+    fill_words(dst, 0, left, border);
+    fill_words(dst, left + n, total, border);
     uint16_t *p = dst + left;
-    /* Source pixel of built pixel i: (src_x + (i << sh)) / xscale, walked
-     * without a division: k is the source index, ph how many output pixels
-     * of it are out. x1.5 is the pattern a, a, b per two source pixels, so
-     * its step is 2 output pixels for every 3 (ph counts to 3, k goes up at 2
-     * and at 3). The doubled path builds one pixel per source pixel. */
+    /* The source is walked a pixel at a time and each pixel written reps
+     * times (no division per output pixel). k is the first source pixel,
+     * reps how many output pixels of it are still to come (the window may
+     * start inside one), nxt the next pixel's. x1.5 is the pattern a, a, b
+     * per two source pixels: reps alternates 2, 1. The doubled path (and x1)
+     * writes one pixel per source pixel. The walk may fetch one pixel past
+     * the line's last (never shown). */
     const uint32_t s0 = (uint32_t)w->src_x;
-    uint32_t k, ph, step;
-    if (dbl) {              /* one built pixel per source pixel, the DMA doubles */
-        k = s0 / 2;
-        ph = 0;
-        step = 1;
-    } else if (x3_2) {
+    uint32_t k, reps, nxt;
+    if (x3_2) {
         k = s0 * 2 / 3;
-        ph = s0 % 3;
-        step = 3;
-    } else {                /* xs 1, 3 or 4 (2 in an odd window) */
+        const uint32_t ph = s0 % 3;   /* 0: a, a | 1: a | 2: b */
+        reps = ph == 0 ? 2 : 1;
+        nxt = ph == 2 ? 2 : 1;
+    } else if (dbl || xs == 1) {   /* dbl: one built pixel per source pixel, the DMA doubles */
+        k = dbl ? s0 / 2 : s0;
+        reps = nxt = 1;
+    } else {                /* xs 3 or 4 (2 in an odd window) */
         k = s0 / xs;
-        ph = s0 % xs;
-        step = xs;
+        reps = xs - s0 % xs;
+        nxt = xs;
     }
-    /* advance to the next output pixel */
-#define NEXT()                                                   \
+    const uint32_t step = x3_2 ? 3 : dbl ? 1 : xs;   /* output pixels per pattern (x1.5: per two source pixels) */
+    /* scanlines: the colour dimmed as it is fetched (a pass over the built
+     * line would cost as much again): half is c >> 1, 3/4 is that + c >> 2 */
+    const bool dimmed = (ln.flags & (FRANK_LINE_DIM | FRANK_LINE_DIM2)) != 0;
+    const uint32_t dim_q = ln.flags & FRANK_LINE_DIM2 ? 0 : 0x333;
+#define DIMMED(c) (dimmed ? (((c) >> 1) & 0x777u) + (((c) >> 2) & dim_q) : (c))
+    /* the next source pixel, once the current one's reps are out */
+#define ADVANCE(c, FETCH)                                        \
     do {                                                         \
-        if (++ph == step) { ph = 0; k++; }                       \
-        else if (x3_2 && ph == 2) k++;                           \
+        if (--reps == 0) {                                       \
+            k++;                                                 \
+            c = FETCH(k);                                        \
+            reps = nxt;                                          \
+            if (x3_2) nxt = 3 - nxt;                             \
+        }                                                        \
+    } while (0)
+    /* one output pixel, the slow way (the head and tail of a line) */
+#define PUT1(c, FETCH) do { p[i++] = (uint16_t)c; ADVANCE(c, FETCH); } while (0)
+    /* n output pixels at p from FETCH(k). Pixel by pixel up to a word
+     * boundary that is also a source pixel's start (a pair's, at x3 and
+     * x1.5), then the bulk with one fetch per source pixel and a word per
+     * two output pixels (the Cortex-M33 spends most of a naive loop on its
+     * branches), then pixel by pixel to the end. */
+#define BUILD(FETCH)                                                        \
+    do {                                                                    \
+        uint32_t i = 0;                                                     \
+        uint32_t c = FETCH(k);                                              \
+        const bool pair = step == 3 || x3_2;                                \
+        while (i < n && (reps != (x3_2 ? ((k & 1) ? 1u : 2u) : step) ||    \
+                         ((uintptr_t)(p + i) & 2) || (pair && (k & 1))))   \
+            PUT1(c, FETCH);                                                 \
+        uint32_t *q = (uint32_t *)(p + i);                                  \
+        if (step == 1) {                                                    \
+            for (; i + 2 <= n; i += 2, k += 2) {                            \
+                const uint32_t a = FETCH(k), b = FETCH(k + 1);              \
+                *q++ = a | b << 16;                                         \
+            }                                                               \
+            c = FETCH(k);                                                   \
+        } else if (step == 4) {                                             \
+            for (; i + 4 <= n; i += 4, k++, q += 2) {                       \
+                const uint32_t a = FETCH(k), aa = a | a << 16;              \
+                q[0] = aa;                                                  \
+                q[1] = aa;                                                  \
+            }                                                               \
+            c = FETCH(k);                                                   \
+        } else if (step == 3 && !x3_2) {                                    \
+            for (; i + 6 <= n; i += 6, k += 2, q += 3) {                    \
+                const uint32_t a = FETCH(k), b = FETCH(k + 1);              \
+                q[0] = a | a << 16;                                         \
+                q[1] = a | b << 16;                                         \
+                q[2] = b | b << 16;                                         \
+            }                                                               \
+            c = FETCH(k);                                                   \
+        } else if (x3_2) {                                                  \
+            for (; i + 6 <= n; i += 6, k += 4, q += 3) {                    \
+                const uint32_t a = FETCH(k), b = FETCH(k + 1);              \
+                const uint32_t e = FETCH(k + 2), d = FETCH(k + 3);          \
+                q[0] = a | a << 16;                                         \
+                q[1] = b | e << 16;                                         \
+                q[2] = e | d << 16;                                         \
+            }                                                               \
+            c = FETCH(k);                                                   \
+            reps = 2;                                                       \
+            nxt = 1;                                                        \
+        } else {   /* step 2 in an odd window */                            \
+            for (; i + 2 <= n; i += 2, k++) {                               \
+                const uint32_t a = FETCH(k);                                \
+                *q++ = a | a << 16;                                         \
+            }                                                               \
+            c = FETCH(k);                                                   \
+        }                                                                   \
+        while (i < n) PUT1(c, FETCH);                                       \
     } while (0)
     switch (ln.fmt) {
     case FRANK_PX_PAL8: {
         const uint8_t *src = ln.px;
         const uint16_t *pal = ln.pal ? ln.pal : pal12;
-        if (step == 1) {
-            src += k;
-            for (uint32_t i = 0; i < n; i++) p[i] = pal[src[i]];
-        } else {
-            for (uint32_t i = 0; i < n; i++) { p[i] = pal[src[k]]; NEXT(); }
-        }
+#define FETCH_PAL8(k) DIMMED((uint32_t)pal[src[k]])
+        BUILD(FETCH_PAL8);
         break;
     }
     case FRANK_PX_PAL4: {
         const uint8_t *src = ln.px;
         const uint16_t *pal = ln.pal ? ln.pal : pal12;
-        for (uint32_t i = 0; i < n; i++) {
-            p[i] = pal[(src[k >> 1] >> ((k & 1) ? 0 : 4)) & 15];
-            NEXT();
-        }
+#define FETCH_PAL4(k) DIMMED((uint32_t)pal[(src[(k) >> 1] >> (((k) & 1) ? 0 : 4)) & 15])
+        BUILD(FETCH_PAL4);
         break;
     }
     case FRANK_PX_RGB444: {
         const uint16_t *src = ln.px;
-        if (step == 1) {
-            src += k;
-            for (uint32_t i = 0; i < n; i++) p[i] = src[i];
-        } else {
-            for (uint32_t i = 0; i < n; i++) { p[i] = src[k]; NEXT(); }
-        }
+#define FETCH_444(k) DIMMED((uint32_t)src[k])
+        BUILD(FETCH_444);
         break;
     }
     case FRANK_PX_RGB555: {   /* BGR555 (R in bits 4:0) to 0x0RGB */
         const uint16_t *src = ln.px;
-        for (uint32_t i = 0; i < n; i++) {
-            const uint32_t c = src[k];
-            p[i] = (uint16_t)(((c >> 1) & 0xf) << 8 | ((c >> 6) & 0xf) << 4 | ((c >> 11) & 0xf));
-            NEXT();
-        }
+#define FETCH_555(k) DIMMED(((src[k] >> 1) & 0xfu) << 8 | ((src[k] >> 6) & 0xfu) << 4 | ((src[k] >> 11) & 0xfu))
+        BUILD(FETCH_555);
         break;
     }
     default:
-        for (uint32_t i = 0; i < n; i++) p[i] = (uint16_t)border;
+        fill_words(dst, left, left + n, border);
         break;
     }
-#undef NEXT
-    if (ln.flags & FRANK_LINE_DIM2)
-        for (uint32_t i = 0; i < n; i++) p[i] = (uint16_t)((p[i] >> 1) & 0x777);
-    else if (ln.flags & FRANK_LINE_DIM)
-        for (uint32_t i = 0; i < n; i++) p[i] = (uint16_t)(p[i] - ((p[i] >> 2) & 0x333));
+#undef BUILD
+#undef PUT1
+#undef ADVANCE
+#undef DIMMED
     line->pixels = dst;
     line->mode = dbl ? PSXV_LINE_DOUBLE : PSXV_LINE_NATIVE;
     last = ln;
@@ -837,6 +911,8 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
     last_row = row;
     last_px = dst;
     last_mode = line->mode;
+    const uint32_t dt = timer_hw->timerawl - t0;
+    if (dt > build_max_us) build_max_us = dt;
 }
 
 /* the builder in (and the HSTX in 12-bit colour) for good */
@@ -894,11 +970,14 @@ extern volatile uint32_t psxv_late, psxv_fifo_low, psxv_resyncs;
 static void cmd_video(const char *args) {
     (void)args;
     const frank_timing_t *t = &cur_timing;
-    printf("video: hstx %s (%ux%u, %u lines, %lu.%03lu Hz), frame %lu, late IRQs %lu, FIFO found empty %lu, resyncs %lu\n",
+    extern volatile uint32_t psxv_irq_max_us;
+    printf("video: hstx %s (%ux%u, %u lines, %lu.%03lu Hz), frame %lu, late IRQs %lu, FIFO found empty %lu, resyncs %lu, line IRQ %lu us at most (the build %lu)\n",
            frank_mode_name(cur_mode_id), t->h_active, t->v_active, frank_timing_v_total(t),
            (unsigned long)frank_timing_refresh_mhz(t) / 1000, (unsigned long)frank_timing_refresh_mhz(t) % 1000,
            (unsigned long)psxv_frame_count, (unsigned long)psxv_late, (unsigned long)psxv_fifo_low,
-           (unsigned long)psxv_resyncs);
+           (unsigned long)psxv_resyncs, (unsigned long)psxv_irq_max_us, (unsigned long)build_max_us);
+    psxv_irq_max_us = 0;
+    build_max_us = 0;
 }
 
 void frank_video_init(void) {
@@ -974,7 +1053,15 @@ static void set_window_now(const frank_window_t *w) {
         return;
     }
     win_pending = true;
-    while (win_pending) tight_loop_contents();   /* taken at the next vertical blank */
+    /* taken at the next vertical blank; an output that has stopped (a mode
+     * the line IRQ cannot keep up with) must not hang the caller */
+    const absolute_time_t until = make_timeout_time_ms(100);
+    while (win_pending && !time_reached(until)) tight_loop_contents();
+    if (win_pending) {
+        window = window_next;
+        fill_border();
+        win_pending = false;
+    }
 }
 
 static bool set_timing(const frank_timing_t *t, int id) {
