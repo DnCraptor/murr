@@ -39,8 +39,9 @@ division; `FRANK_VIDEO_MAX_W` (default 800, the test card 1980) sizes the HSTX l
 buffers; `frank_timing_check` holds HSTX rows to an hsync of 44 and a back porch of 10
 (the island, the video preamble) and a 12-bit run; 16:9 turns 576p's VIC 17 into 18.
 `examples/video` grew `~C scale 1|1.5|2|3|4~` and each mode's own scale. **Run on m2p2
-the same day at 378 / 504 / 540 by the counters** (the owner's look at the picture
-pending): every big row and 75 / 90 Hz row locks, `late` 0, no resync, in PAL8 / PAL4 /
+the same day at 378 / 504 / 540 by the counters, the 16:9 rows and the test card's
+status strip by the owner's eye** (the strip at the bottom of the picture names the mode
+and the settings, so the monitor says what it shows): every big row and 75 / 90 Hz row locks, `late` 0, no resync, in PAL8 / PAL4 /
 RGB444 / RGB555 with the scanlines, at x1 / x1.5 / x2 / x3 / x4; the refresh by lines is
 the row's (1024x768 48.852 at 25.2-class clocks, 59.037 at 540; 1280x720 48.826 / 48.828;
 1440x576 48.792 / 48.828; 1440x480 59.925 / 59.940; 640x480@90 90.000, @75 73.256 refitted
@@ -51,8 +52,10 @@ the output, so the builder writes words (two pixels), fetches once per source pi
 dims as it fetches; the next lever, if a firmware needs it, is the HSTX expander's
 n_shifts (x3 / x4 by the HSTX itself with 16-bit DMA, when a whole line is one scale and
 h_active divides). `frank_video_set_window` no longer waits for ever on an output that has
-stopped (100 ms). Not settled: the AVI InfoFrame's 16:9 flag (the monitor showed nothing
-on a 4:3 timing; the 16:9 rows, VIC 18 / 30 / 15, are the check). Not yet: the big modes
+stopped (100 ms). The AVI InfoFrame's 16:9 flag is settled: at 540 the monitor stretched
+VIC 18 (720x576 at x1.5 with `frank_video_set_aspect_16_9`), VIC 30 (1440x576) and VIC 15
+(1440x480) to 16:9, the strip legible at x1.5 and x3; on a 4:3 timing the flag shows
+nothing, as before. Not yet: the big modes
 on the PIO LUT (phase 3: the rows carry the PIO bit, nothing runs them); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
 every HSTX board. The text below is the proposal as
