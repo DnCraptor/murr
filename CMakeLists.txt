@@ -62,6 +62,17 @@ target_compile_definitions(frank_platform INTERFACE
     # for time-critical code and the PIO HDMI palette table
     PICO_CORE1_STACK_SIZE=0
 )
+# cmake -DFRANK_CPU_MHZ=378 (FRANK_VREG=VREG_VOLTAGE_1_80, FRANK_PSRAM_MHZ, ...): the
+# board header's clock values, overridden for every source of the firmware (the
+# header's #ifndef yields; at a clock other than the board's tuned one it falls
+# back to the safe PSRAM / flash maxima). The bench's way to run one firmware at
+# 378 / 504 / 540 (examples/video, docs/migrations/video-v2.md phase 2).
+foreach(_v FRANK_CPU_MHZ FRANK_VREG FRANK_PSRAM_MHZ FRANK_FLASH_MHZ FRANK_PSRAM_RXDELAY FRANK_FLASH_RXDELAY)
+    if(DEFINED ${_v} AND NOT "${${_v}}" STREQUAL "")
+        target_compile_definitions(frank_platform INTERFACE ${_v}=${${_v}})
+        message(STATUS "frank-sdk: ${_v}=${${_v}} (the board header's value overridden)")
+    endif()
+endforeach()
 
 # ---- video: HDMI over HSTX or PIO, as the board needs (frank/video.h) ----
 add_library(frank_video INTERFACE)

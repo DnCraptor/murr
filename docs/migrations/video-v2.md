@@ -16,8 +16,15 @@ clock and PSRAM speed through `frank_clocks_apply` / `frank_psram_init_cs`, no P
 heap, `FRANK_CONSOLE none`), with its two linker fragments through
 `frank_linker_fragments()`, an 8 KB main stack and core 1's 4 KB in SCRATCH_Y
 (`FRANK_CORE1_STACK_SECTION`), `frank_watchdog_stop()` after `frank_boot_ok()`; it
-builds for MURM2, PICO_PC and PICO_DV, bench-verified on m2p2 the same day. Not yet: the existing
-examples' captured frames on every HSTX board. The text below is the proposal as
+builds for MURM2, PICO_PC and PICO_DV, bench-verified on m2p2 the same day. Phase 2's first
+series (2026-12-11, awaiting the bench): `examples/video` is the test card (`~C mode~`
+lists the catalogue at the running clock, `fmt pal8 / pal4 / rgb444 / rgb555`, `dim`,
+`fit`, `aspect`, `hz` measured from `frank_video_lines()`, `cycle`), and
+`cmake -DFRANK_CPU_MHZ=378 / 540 -DFRANK_VREG=...` now reaches the compiler, so one source
+builds the 378 / 504 / 540 images. Not yet: the big modes (x1.5 / x3 / x4 scales, lines
+wider than 800, the 75 / 90 Hz rows, VICs 18 / 30 / 15) and the host test rows for them,
+which follow the bench round; the 630 MHz twins (no such clock in the SDK's rules, deferred);
+the existing examples' captured frames on every HSTX board. The text below is the proposal as
 written; where the code deviates it says so in `frank/video.h` (the window in output
 pixels with the line's own `xscale`, no `xscale2`).
 Written from a reading of frank-sdk at 934e6f8 (2026-12-10, version.txt 0.1.0, no tags

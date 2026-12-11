@@ -1,24 +1,37 @@
 /*
- * frank-sdk example: video — HDMI picture and sound on every board.
+ * frank-sdk example: video — HDMI picture and sound on every board, and the
+ * bench's test card for the catalogue of modes (docs/migrations/video-v2.md).
  *
  * 320x240 8-bit frame buffer in SRAM, shown 2x2 at 640x480@60 by core 1;
  * colour bars, a grey ramp and a box moving one pixel a frame (a frozen
  * capture shows at once), and a 1 kHz tone over HDMI audio.
  * ~C tone HZ~ changes the tone (0: silence), ~C stat~ prints the frame count,
  * ~C mode N~ switches to a mode of the catalogue (HSTX: 720x576@50, 800x600...).
+ * On HSTX, for the bench:
+ *   ~C mode~            the catalogue, marked with what this clock allows
+ *   ~C fmt F~           the same picture as pal8, pal4, rgb444 or rgb555 lines
+ *   ~C dim N~           scanlines: the second line of each row dimmed to 3/4 (1) or 1/2 (2)
+ *   ~C fit NS~          a 50 Hz mode fitted to an emulated frame of NS ns (Pentagon:
+ *                       20480000 -> 48.83 Hz; 0: the table's own count)
+ *   ~C aspect N~        the AVI InfoFrame says 4:3 (0) or 16:9 (1)
+ *   ~C hz~              lines and frames a second, measured over 2 s from frank_video_lines()
+ *   ~C cycle S~         every S seconds the next mode the clock allows (0: stop)
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: MIT
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "frank/platform.h"
 #include "frank/video.h"
+#include "hardware/clocks.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
 static uint8_t fb[FRANK_VIDEO_H][FRANK_VIDEO_W] __attribute__((aligned(4)));
+static uint8_t rgb[256][3];
 
 static const uint8_t *__not_in_flash_func(row)(uint32_t y) {
     return fb[y];
@@ -26,7 +39,6 @@ static const uint8_t *__not_in_flash_func(row)(uint32_t y) {
 
 /* palette: 0-7 the bars, 16-79 a grey ramp, 255 the box */
 static void make_palette(void) {
-    static uint8_t rgb[256][3];
     static const uint8_t bars[8][3] = {
         {255, 255, 255}, {255, 255, 0}, {0, 255, 255}, {0, 255, 0},
         {255, 0, 255},   {255, 0, 0},   {0, 0, 255},   {0, 0, 0},
@@ -101,28 +113,193 @@ static void cmd_stat(const char *a) {
 #endif
 }
 
+/* ---- the catalogue (HSTX; elsewhere only mode 0 works) ---- */
+static unsigned sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
+
+static void print_timing(const char *what) {
+    const frank_timing_t *t = frank_video_cur_timing();
+    printf("%s: %u x %u of %u x %u at %lu Hz, %lu.%03lu Hz, %s%s, VIC %u\n", what, t->h_active, t->v_active,
+           frank_timing_h_total(t), frank_timing_v_total(t), (unsigned long)t->pixel_hz,
+           (unsigned long)frank_timing_refresh_mhz(t) / 1000, (unsigned long)frank_timing_refresh_mhz(t) % 1000,
+           t->hsync_neg ? "-H" : "+H", t->vsync_neg ? "-V" : "+V", t->vic);
+}
+
 /* ~C mode N~: a mode of the catalogue (frank/video.h's FRANK_MODE_*), the
  * same 320x240 picture in it (doubled at the top left, the border grey); no
- * number: the list. On the back-ends without the catalogue only mode 0 works. */
-static void cmd_mode(const char *a) {
-    if (!a || !*a) {
-        for (int m = 0; m < FRANK_MODE_COUNT; m++) printf("  %d: %s\n", m, frank_mode_name(m));
-        printf("now: %s\n", frank_mode_name(frank_video_mode()));
-        return;
-    }
-    const int m = (int)strtol(a, NULL, 0);
+ * number: the list, with what this clock allows marked. */
+static bool select_mode(int m) {
     if (!frank_video_select_mode(m)) {
-        printf("mode %d: not on this back-end at this clock\n", m);
-        return;
+        printf("mode %d (%s): not on this back-end at %u MHz\n", m, frank_mode_name(m), sys_mhz());
+        return false;
     }
-    const frank_timing_t *t = frank_video_cur_timing();
-    printf("mode %s: %u x %u of %u x %u at %lu Hz, %lu.%03lu Hz\n", frank_mode_name(m), t->h_active, t->v_active,
-           frank_timing_h_total(t), frank_timing_v_total(t), (unsigned long)t->pixel_hz,
-           (unsigned long)frank_timing_refresh_mhz(t) / 1000, (unsigned long)frank_timing_refresh_mhz(t) % 1000);
-    if (m != FRANK_MODE_640x480_60) {
+    if (m != FRANK_MODE_640x480_60 || frank_video_formats()) {
         frank_window_t w = {0, 0, FRANK_VIDEO_W * 2, FRANK_VIDEO_H * 2, 0, 0, 2, 0, 0x0444};
         frank_video_set_window(&w);
     }
+    print_timing(frank_mode_name(m));
+    return true;
+}
+
+static void cmd_mode(const char *a) {
+    if (!a || !*a) {
+        frank_timing_t t;
+        for (int m = 0; m < FRANK_MODE_COUNT; m++) {
+            const bool ok = frank_video_timing(m, FRANK_VB_HSTX, sys_mhz(), &t);
+            printf("  %d: %-11s %s", m, frank_mode_name(m), ok ? "" : "(not at this clock)");
+            if (ok) printf("%u x %u, %lu.%03lu Hz, %lu MHz", frank_timing_h_total(&t), frank_timing_v_total(&t),
+                           (unsigned long)frank_timing_refresh_mhz(&t) / 1000,
+                           (unsigned long)frank_timing_refresh_mhz(&t) % 1000, (unsigned long)(t.pixel_hz / 1000000));
+            printf("\n");
+        }
+        printf("now: %s at clk_sys %u MHz\n", frank_mode_name(frank_video_mode()), sys_mhz());
+        return;
+    }
+    select_mode((int)strtol(a, NULL, 0));
+}
+
+/* ---- the line formats: the same picture through the line callback ----
+ * fb stays the 8-bit source; for the other formats it is converted once a
+ * frame (the main loop) into fb4 (two pixels a byte) or fb16 (RGB444 or
+ * BGR555), and the callback hands those lines out. */
+enum { FMT_ROWS = 0, FMT_PAL8, FMT_PAL4, FMT_RGB444, FMT_RGB555 };
+static volatile int fmt = FMT_ROWS;
+static volatile int dim;
+static uint8_t fb4[FRANK_VIDEO_H][FRANK_VIDEO_W / 2] __attribute__((aligned(4)));
+static uint16_t fb16[FRANK_VIDEO_H][FRANK_VIDEO_W] __attribute__((aligned(4)));
+static uint16_t pal4_12[16];   /* PAL4: the bars and 8 greys */
+
+static uint16_t rgb444_of(int i) {
+    return (uint16_t)((rgb[i][0] >> 4) << 8 | (rgb[i][1] >> 4) << 4 | rgb[i][2] >> 4);
+}
+static uint16_t bgr555_of(int i) {   /* R in bits 4:0 */
+    return (uint16_t)((rgb[i][0] >> 3) | (rgb[i][1] >> 3) << 5 | (rgb[i][2] >> 3) << 10);
+}
+/* the 8-bit index as a PAL4 one: the bars as they are, the ramp in 8 steps,
+ * the box as 15 */
+static uint8_t pal4_index(uint8_t i) {
+    if (i < 8) return i;
+    if (i == 255) return 15;
+    return (uint8_t)(8 + (i - 16) / 9);   /* 16..79 -> 8..14 */
+}
+
+static void convert_frame(void) {
+    switch (fmt) {
+    case FMT_PAL4:
+        for (int y = 0; y < FRANK_VIDEO_H; y++)
+            for (int x = 0; x < FRANK_VIDEO_W; x += 2)
+                fb4[y][x / 2] = (uint8_t)(pal4_index(fb[y][x]) << 4 | pal4_index(fb[y][x + 1]));
+        break;
+    case FMT_RGB444:
+        for (int y = 0; y < FRANK_VIDEO_H; y++)
+            for (int x = 0; x < FRANK_VIDEO_W; x++) fb16[y][x] = rgb444_of(fb[y][x]);
+        break;
+    case FMT_RGB555:
+        for (int y = 0; y < FRANK_VIDEO_H; y++)
+            for (int x = 0; x < FRANK_VIDEO_W; x++) fb16[y][x] = bgr555_of(fb[y][x]);
+        break;
+    default:
+        break;
+    }
+}
+
+static void __not_in_flash_func(line_cb)(uint32_t r, uint32_t sub, frank_line_t *o) {
+    if (r >= FRANK_VIDEO_H) {
+        o->px = NULL;
+        return;
+    }
+    o->w = FRANK_VIDEO_W;
+    o->xscale = 2;
+    switch (fmt) {
+    case FMT_PAL4:
+        o->px = fb4[r];
+        o->pal = pal4_12;
+        o->fmt = FRANK_PX_PAL4;
+        break;
+    case FMT_RGB444:
+        o->px = fb16[r];
+        o->fmt = FRANK_PX_RGB444;
+        break;
+    case FMT_RGB555:
+        o->px = fb16[r];
+        o->fmt = FRANK_PX_RGB555;
+        break;
+    default:
+        o->px = fb[r];   /* PAL8 on the frame palette */
+        o->fmt = FRANK_PX_PAL8;
+        break;
+    }
+    if (sub) o->flags = dim == 2 ? FRANK_LINE_DIM2 : dim == 1 ? FRANK_LINE_DIM : 0;
+}
+
+static void cmd_fmt(const char *a) {
+    static const char *const names[] = {"rows", "pal8", "pal4", "rgb444", "rgb555"};
+    if (!frank_video_formats()) {
+        printf("fmt: this back-end takes no lines\n");
+        return;
+    }
+    int f = -1;
+    for (int i = 0; i < 5; i++)
+        if (a && strcmp(a, names[i]) == 0) f = i;
+    if (f < 0) {
+        printf("fmt: pal8, pal4, rgb444 or rgb555 (now %s)\n", names[fmt]);
+        return;
+    }
+    if (f == FMT_PAL4) {
+        for (int i = 0; i < 8; i++) pal4_12[i] = rgb444_of(i);
+        for (int i = 0; i < 7; i++) pal4_12[8 + i] = rgb444_of(16 + i * 9 + 4);
+        pal4_12[15] = rgb444_of(255);
+    }
+    fmt = f;
+    convert_frame();
+    frank_video_set_line_callback(f == FMT_ROWS ? NULL : line_cb);
+    printf("fmt %s\n", names[f]);
+}
+
+static void cmd_dim(const char *a) {
+    dim = (int)strtol(a, NULL, 0);
+    if (fmt == FMT_ROWS) fmt = FMT_PAL8;
+    frank_video_set_line_callback(line_cb);
+    printf("dim %d (%s)\n", dim, dim == 2 ? "half" : dim == 1 ? "3/4" : "off");
+}
+
+static void cmd_fit(const char *a) {
+    const uint32_t ns = (uint32_t)strtoul(a, NULL, 0);
+    frank_video_fit_frame(ns);
+    printf("fit %lu ns\n", (unsigned long)ns);
+    print_timing("now");
+}
+
+static void cmd_aspect(const char *a) {
+    const bool wide = strtol(a, NULL, 0) != 0;
+    frank_video_set_aspect_16_9(wide);
+    printf("aspect %s\n", wide ? "16:9" : "4:3");
+}
+
+/* lines and frames a second over 2 s: the refresh as the sink sees it */
+static void cmd_hz(const char *a) {
+    (void)a;
+    const uint32_t l0 = frank_video_lines(), f0 = frank_video_frame_count(), t0 = time_us_32();
+    while (time_us_32() - t0 < 2000000u) {
+        frank_watchdog_feed();
+#if VIDEO_TEST_AUDIO
+        feed_audio();
+#endif
+    }
+    const uint32_t t = time_us_32() - t0;
+    const uint64_t lines = (uint64_t)(frank_video_lines() - l0) * 1000000u;
+    const uint64_t frames = (uint64_t)(frank_video_frame_count() - f0) * 1000000u;
+    const uint32_t vt = frank_timing_v_total(frank_video_cur_timing());
+    const uint32_t lps = (uint32_t)(lines / t);                       /* lines/s */
+    const uint32_t hz1000 = vt ? (uint32_t)(lines * 1000u / t / vt) : 0;
+    printf("hz: %lu lines/s, %lu.%03lu Hz by lines (%u a frame), %lu.%02lu frames/s, late %lu\n", (unsigned long)lps,
+           (unsigned long)hz1000 / 1000, (unsigned long)hz1000 % 1000, vt, (unsigned long)(frames / t),
+           (unsigned long)(frames * 100 / t % 100), (unsigned long)frank_video_late_lines());
+}
+
+static volatile unsigned cycle_s;
+static void cmd_cycle(const char *a) {
+    cycle_s = (unsigned)strtoul(a, NULL, 0);
+    printf("cycle: %s\n", cycle_s ? "every mode the clock allows" : "off");
 }
 
 int main(void) {
@@ -132,6 +309,12 @@ int main(void) {
 #endif
     frank_console_add("stat", cmd_stat, "video back-end and frame count");
     frank_console_add("mode", cmd_mode, "[N]: an output mode of the catalogue (no N: the list)");
+    frank_console_add("fmt", cmd_fmt, "pal8|pal4|rgb444|rgb555: the picture as lines of that format");
+    frank_console_add("dim", cmd_dim, "0|1|2: scanlines (the second line of a row at 3/4, 1/2)");
+    frank_console_add("fit", cmd_fit, "NS: a 50 Hz mode fitted to an emulated frame of NS ns (0: off)");
+    frank_console_add("aspect", cmd_aspect, "0|1: the AVI InfoFrame's aspect, 4:3 or 16:9");
+    frank_console_add("hz", cmd_hz, "lines and frames a second, measured over 2 s");
+    frank_console_add("cycle", cmd_cycle, "S: the next mode every S seconds (0: stop)");
 
     draw_background();
     frank_video_init();
@@ -145,13 +328,14 @@ int main(void) {
     frank_video_set_composite_pal(true);
 #endif
     frank_launch_core1(core1_main);
-    printf("video: %s back-end, 320x240 at 640x480@60\n", frank_video_backend());
+    printf("video: %s back-end, 320x240 at 640x480@60, clk_sys %u MHz\n", frank_video_backend(), sys_mhz());
 
     frank_watchdog_start(2000);
     frank_boot_ok();
 
     int x = 0, dx = 1, y = 100, dy = 1;
-    uint32_t seen = frank_video_frame_count();
+    uint32_t seen = frank_video_frame_count(), cycle_at = time_us_32();
+    int cycle_mode = frank_video_mode();
     for (;;) {
         frank_crumb(1, seen);
         frank_crumb_tick();
@@ -160,6 +344,13 @@ int main(void) {
 #if VIDEO_TEST_AUDIO
         feed_audio();
 #endif
+        if (cycle_s && time_us_32() - cycle_at >= cycle_s * 1000000u) {
+            cycle_at = time_us_32();
+            for (int i = 0; i < FRANK_MODE_COUNT; i++) {
+                cycle_mode = (cycle_mode + 1) % FRANK_MODE_COUNT;
+                if (select_mode(cycle_mode)) break;
+            }
+        }
         uint32_t f = frank_video_frame_count();
         if (f == seen) continue;
         seen = f;
@@ -169,5 +360,6 @@ int main(void) {
         if (x <= 0 || x >= FRANK_VIDEO_W - 24) dx = -dx;
         if (y <= 0 || y >= FRANK_VIDEO_H - 24) dy = -dy;
         box(x, y, true);
+        if (fmt > FMT_PAL8) convert_frame();
     }
 }
