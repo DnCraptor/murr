@@ -346,8 +346,7 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 47,
-   "cs_probe": [
+   "cs": [
     47,
     0
    ],
@@ -930,12 +929,10 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 19,
-   "cs_probe": [
+   "cs": [
     47,
     19
-   ],
-   "cs_rp2350b": 47
+   ]
   },
   "role": "single",
   "sd": {
@@ -1357,13 +1354,11 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 47,
-   "cs_probe": [
+   "cs": [
     47,
     8,
     0
    ],
-   "cs_rp2350a": 8,
    "part": "APS6404L"
   },
   "role": "single",
@@ -2466,13 +2461,11 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 8,
-   "cs_probe": [
+   "cs": [
     47,
     8,
     0
-   ],
-   "cs_rp2350b": 47
+   ]
   },
   "role": "single",
   "sd": {
@@ -3371,11 +3364,7 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 47,
-   "cs_probe": [
-    47,
-    0
-   ]
+   "cs": 47
   },
   "role": "single",
   "sd": {

@@ -10,7 +10,7 @@ sources:
   - "frank-dos drivers/hdmi/hdmi.h (the M1/M2 lane order: clock first, RGB, inverted)"
   - pico-nes and pico-gameboy drivers/tv/tv.h and drivers/tv-software/tv-software.h (TV_BASE_PIN 6)
 flash: {bytes: 4M}      # the Pico 2's; a 16 MB module reports its own
-psram: {cs: 19, cs_rp2350b: 47, bytes: 8M, cs_probe: [47, 19]}   # the module in the socket: 47 (Pico Plus 2) or 19 (a Pico 2 with a chip soldered on); GPIO0 is the PS/2 clock, never probed here
+psram: {cs: [47, 19], bytes: 8M}   # in probe order (47 only exists on an RP2350B): the module in the socket: 47 (Pico Plus 2) or 19 (a Pico 2 with a chip soldered on); GPIO0 is the PS/2 clock, never probed here
 clocks:                 # 504 MHz: PIO HDMI wants a 252 MHz multiple (frank-dos boosts to it)
   cpu_mhz: 504
   vreg: 1.65

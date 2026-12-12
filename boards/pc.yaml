@@ -9,7 +9,7 @@ sources:
   - pico-speccy cmake/board-pins.cmake PICO_PC
   - frank-dos src/board_config.h BOARD_PC
 flash: {bytes: 4M}
-psram: {cs: 8, cs_rp2350b: 47, bytes: 8M, cs_probe: [47, 8, 0]}   # 0: the board's PSRAM pad (pico-speccy), a chip there keeps the console UART / PS/2 pin; none on a stock Pico 2: frank_psram_init() finds 0 and the firmware runs from SRAM; a Pico Plus 2 (RP2350B) in the socket has its own on GPIO47 (pico-amiga)
+psram: {cs: [47, 8, 0], bytes: 8M}   # in probe order: a Pico Plus 2 (RP2350B) in the socket has its own on 47; the board's pads are 8 and 0 (pico-speccy), a chip on 0 keeps the console UART / PS/2 pin; a stock Pico 2 finds none and the firmware runs from SRAM
 clocks:
   cpu_mhz: 504
   vreg: 1.65

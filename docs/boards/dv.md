@@ -5,7 +5,7 @@ Generated from [`boards/dv.yaml`](../../boards/dv.yaml) by `tools/gen_boards.py`
 - **MCU:** RP2350B, role single
 - **Covers:** Pimoroni Pico DV Demo Base
 - **Flash:** 16M W25Q128JV
-- **PSRAM:** 8M on CS GPIO47, then probed on GPIO47 / 0
+- **PSRAM:** 8M on CS GPIO47; probed in the order GPIO47 / 0 (a pin the package lacks is skipped)
 - **Clocks:** CPU 504 MHz at 1.65 V, PSRAM ≤ 133 MHz, flash ≤ 66 MHz
 - **Console:** USB CDC by default; UART1 TX GPIO20 / RX GPIO21
 - **HDMI:** PIO on GPIO6-13 (clock pair GPIO6)

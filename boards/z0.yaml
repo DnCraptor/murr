@@ -10,7 +10,7 @@ sources:
   - frank-dos src/board_config.h BOARD_Z2, drivers/hdmi/hdmi.h (lane order)
   - "frank-ecat bench notes: HSTX cannot reach GPIO32-39; only frank-quake2's PIO HDMI locks here"
 flash: {bytes: 16M}
-psram: {cs: 47, bytes: 8M, cs_probe: [47, 0]}   # 0: the board's PSRAM pad (pico-speccy)
+psram: {cs: 47, bytes: 8M}
 clocks:                 # PSRAM untuned on this board: 504 / 4 = 126 MHz, derived read delay
   cpu_mhz: 504
   vreg: 1.65

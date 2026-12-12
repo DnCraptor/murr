@@ -9,7 +9,7 @@ sources:
   - frank-dos src/board_config.h BOARD_M2
   - frank-quake2 CMakeLists.txt (clocks tuned with its diag firmware)
 flash: {bytes: 16M, part: W25Q128JV}
-psram: {cs: 47, cs_rp2350a: 8, bytes: 8M, part: APS6404L, cs_probe: [47, 8, 0]}   # 8 and 0: the board's own PSRAM pads (pico-speccy); a chip on 0 keeps the console UART / PS/2 pin
+psram: {cs: [47, 8, 0], bytes: 8M, part: APS6404L}   # in probe order: the module's 47, then the board's own pads 8 and 0 (pico-speccy; an RP2350A in the socket starts at 8); a chip on 0 keeps the console UART / PS/2 pin
 clocks:
   cpu_mhz: 504
   vreg: 1.65

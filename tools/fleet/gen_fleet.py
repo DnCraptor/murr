@@ -106,7 +106,9 @@ def target_pins(t: dict, fleet_mcu: str) -> dict[str, int]:
         put("pwm_l", a["pwm"].get("left"))
         put("pwm_r", a["pwm"].get("right"))
     ps = t.get("psram", {})
-    put("psram_cs", ps.get("cs_rp2350a") if fleet_mcu == "rp2350a" and "cs_rp2350a" in ps else ps.get("cs"))
+    cs = ps.get("cs", [])
+    cs = cs if isinstance(cs, list) else [cs]   # one pin, or the probe order: the first this package has
+    put("psram_cs", next((p for p in cs if fleet_mcu == "rp2350b" or p < 30), None))
     p2 = t.get("ps2", {})
     for a_, b_ in (("kbd_clk", "ps2_kb_clk"), ("kbd_dat", "ps2_kb_dat"), ("mouse_clk", "ps2_ms_clk"), ("mouse_dat", "ps2_ms_dat")):
         put(b_, p2.get(a_))

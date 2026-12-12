@@ -36,9 +36,9 @@ extern "C" {
 #define FRANK_SRAM_BSS   __attribute__((section(".sram_bss")))
 #endif
 
-/* The chip select in use, or before the probe the one for this chip's package:
- * FRANK_PSRAM_CS, or the board's FRANK_PSRAM_CS_RP2350A / _RP2350B when the
- * other package sits in a socketed board. */
+/* The chip select in use, or before the probe the first of the board file's
+ * list that exists on this package (FRANK_PSRAM_CS_LIST; 47 is an RP2350B pin,
+ * so an RP2350A in the same socket gets the list's next). */
 unsigned frank_psram_cs(void);
 
 /* Reset the part, read its ID, set it up at the board's clock, find its size,
@@ -53,9 +53,10 @@ size_t frank_psram_init(void);
  * malloc use it. Nothing may touch .psram_bss / .psram_data before this. */
 size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz);
 
-/* frank_psram_init_cs() on the package's chip select, then on the board's
- * FRANK_PSRAM_CS_PROBE pins in their order (boards/<id>.yaml psram.cs_probe:
- * the module's other pin, the carrier's own PSRAM pads), until one answers;
+/* frank_psram_init_cs() on the board file's chip selects in their order
+ * (boards/<id>.yaml psram.cs, FRANK_PSRAM_CS_LIST: the package's own pin, the
+ * other package's, the carrier's PSRAM pads; a pin this package lacks is
+ * skipped), until one answers;
  * frank_psram_cs() then names it. A failed pin is released. A pin another
  * function owns at boot (the console UART's GPIO0 on M2 / PC) belongs to the
  * chip found there: the firmware stops that function or lets it go dark. */

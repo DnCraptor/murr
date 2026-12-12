@@ -112,7 +112,7 @@ screen (pico-amiga's "no PSRAM") with two modules, the same on the `-DVIDEO_FRAN
 A/B, so not the video path: one module's PSRAM is on GPIO 8 (the display's G0 on a
 Murmulator 1: unusable there), the other an RP2350B with its chip on 19 where the SDK's
 package rule takes 47; a module with the chip on 47 runs (picture on VGA). The SDK now
-probes the board file's `psram.cs_probe` pins after the package's (`frank_psram_probe`,
+probes the board file's `psram.cs` list in its order (`frank_psram_probe`,
 pico-speccy's lists: M1 47 / 19, M2 and PC 47 / 8 / 0, DV and Z0 47 / 0), a failed
 `frank_psram_init_cs` releases its pin, and `frank_psram_answered_cs` tells an empty
 socket from a part that answered its ID and failed the read-back (pico-amiga's red

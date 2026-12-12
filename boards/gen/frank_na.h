@@ -93,7 +93,6 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 
 // pins and capabilities, named after their path in the YAML
 #define FRANK_HAS_PSRAM 1
-#define FRANK_PSRAM_CS 47
 #define FRANK_PSRAM_PART "APS6404L"
 #define FRANK_PSRAM_PART_APS6404L 1
 #define FRANK_HAS_USB 1
@@ -146,6 +145,8 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 #define FRANK_LINK_DB_IN 42
 #define FRANK_LINK_RUN 43
 #define FRANK_PSRAM_BYTES (8 * 1024 * 1024)
+#define FRANK_PSRAM_CS 47
+#define FRANK_PSRAM_CS_LIST 47
 
 // PIO instance per driver, and the GPIO base each instance needs
 // (-DFRANK_PIO_<driver>=n and -DFRANK_PIO<n>_GPIO_BASE=16 override them)
