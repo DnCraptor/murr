@@ -116,8 +116,9 @@ probes the board file's `psram.cs_probe` pins after the package's (`frank_psram_
 pico-speccy's lists: M1 47 / 19, M2 and PC 47 / 8 / 0, DV and Z0 47 / 0), a failed
 `frank_psram_init_cs` releases its pin, and `frank_psram_answered_cs` tells an empty
 socket from a part that answered its ID and failed the read-back (pico-amiga's red
-against yellow). The 19 module still red with the probe (2026-12-11, evening): the
-diagnosis image is on the bench. The LUT itself on M1 is not seen (VGA there).
+against yellow). The module "on 19" turned out an RP2350A (red, so 19 was its first
+probe all along) with a bad joint on its chip: resoldered, it runs (the owner,
+2026-12-12). The LUT itself on M1 is not seen (VGA there).
 Not yet: M1's HDMI on the LUT, 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
