@@ -3,7 +3,7 @@
 ;
 ; Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 ; https://github.com/rh1tech/frank
-; SPDX-License-Identifier: GPL-2.0-or-later
+; SPDX-License-Identifier: MIT
 ;
 ; link_bus.pio — 8-bit source-synchronous parallel link between the
 ; RP2350B master (U3) and the RP2350A slave (U6).

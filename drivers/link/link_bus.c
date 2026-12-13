@@ -3,7 +3,7 @@
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * https://github.com/rh1tech/frank
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  */
 
 #include "link_bus.h"

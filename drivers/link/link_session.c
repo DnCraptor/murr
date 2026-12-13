@@ -1,7 +1,7 @@
 /*
  * frank-genesis — the master-slave sound link
  *
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  */
 
 #include "link_session.h"

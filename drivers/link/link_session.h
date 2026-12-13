@@ -1,7 +1,7 @@
 /*
  * frank-genesis — the master-slave sound link
  *
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  *
  * link_session.h — doorbell-sequenced control and bulk exchanges over
  * link_bus.
