@@ -34,6 +34,9 @@
 
 /* frank_video_force_dvi: DVI for the rest of this boot */
 static bool dvi_forced;
+/* frank_video_set_clock_drive: the HDMI back-ends call this once their pins are
+ * theirs (in frank_video_start); defined near the end */
+static void clock_drive_started(void);
 
 /* ---- the audio ring: one writer (the firmware), one reader (the line IRQ) ---- */
 /* not with murm (DVI only): no frank_hdmi_audio_*, so frank_audio has no HDMI;
@@ -878,7 +881,10 @@ void frank_video_init(void) {
 void frank_video_set_vsync_callback(void (*fn)(void)) { hdmi_murm_set_vsync_callback(fn); }
 void frank_video_set_palette(const uint8_t *rgb, int stride) { hdmi_murm_set_palette(rgb, stride); }
 void frank_video_set_dvi(bool dvi) { (void)dvi; }   /* DVI only */
-void frank_video_start(void) { hdmi_murm_start(); }
+void frank_video_start(void) {
+    hdmi_murm_start();
+    clock_drive_started();
+}
 uint32_t frank_video_frame_count(void) { return hdmi_murm_frame_count; }
 const char *frank_video_backend(void) { return "murm"; }
 static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK_VIDEO_H; }
@@ -1210,8 +1216,9 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
         return;
     }
     /* the line just built, again (a row's next output line): the same buffer */
-    if (out_line == last_line + 1 && row == last_row && ln.px == last.px && ln.pal == last.pal && ln.w == last.w &&
-        ln.fmt == last.fmt && ln.xscale == last.xscale && ln.flags == last.flags) {
+    if (out_line == last_line + 1 && row == last_row && ln.px == last.px && ln.pal == last.pal &&
+        ln.pal_odd == last.pal_odd && ln.w == last.w && ln.fmt == last.fmt && ln.xscale == last.xscale &&
+        ln.flags == last.flags) {
         line->pixels = last_px;
         line->mode = last_mode;
         last_line = out_line;
@@ -1220,7 +1227,8 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
     const uint32_t h_active = cur_timing.h_active;
     /* doubled lines in an even window go out as 16-bit DMA (half the pixels
      * to build, as the common mode); anything else pixel by pixel */
-    const bool dbl = ln.xscale == 2 && !((w->x | w->w | w->src_x) & 1);
+    const bool grille = FRANK_VIDEO_GRILLE && ln.pal_odd && (ln.fmt == FRANK_PX_PAL8 || ln.fmt == FRANK_PX_PAL4);
+    const bool dbl = !grille && ln.xscale == 2 && !((w->x | w->w | w->src_x) & 1);
     const uint32_t sh = dbl ? 1 : 0;   /* output pixels per built pixel, as a shift */
     if (!dbl && h_active > LINE_W) {   /* FRANK_VIDEO_MAX_W: no native lines that wide */
         line->pixels = border_line;
@@ -1342,9 +1350,46 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
         }                                                                   \
         while (i < n) PUT1(c, FETCH);                                       \
     } while (0)
+    /* The CRT grille (pal_odd): every output pixel from the palette of its
+     * column mod 4 (from the active area's left edge), so no DMA doubling.
+     * x2 from an even column and source pixel: a word a pixel; else pixel
+     * by pixel. */
+#define GRILLE(IDX)                                                                      \
+    do {                                                                                 \
+        const uint16_t *pal = ln.pal ? ln.pal : pal12, *odd = ln.pal_odd;                \
+        const uint32_t np = ln.fmt == FRANK_PX_PAL4 ? 16 : 256;                          \
+        const bool g4 = (ln.flags & FRANK_LINE_GRILLE4) != 0;                            \
+        const uint16_t *tp[4] = {pal, odd, g4 ? odd + np : pal, g4 ? odd + 2 * np : odd}; \
+        const uint16_t *tq[4] = {tp[left & 3], tp[(left + 1) & 3], tp[(left + 2) & 3],   \
+                                 tp[(left + 3) & 3]};                                    \
+        uint32_t i = 0;                                                                  \
+        if (xs == 2 && !x3_2 && reps == 2 && !(left & 1)) {                              \
+            uint32_t *q = (uint32_t *)p;                                                 \
+            for (; i + 4 <= n; i += 4, k += 2, q += 2) {                                 \
+                const uint32_t a = IDX(k), b = IDX(k + 1);                               \
+                q[0] = DIMMED((uint32_t)tq[0][a]) | DIMMED((uint32_t)tq[1][a]) << 16;    \
+                q[1] = DIMMED((uint32_t)tq[2][b]) | DIMMED((uint32_t)tq[3][b]) << 16;    \
+            }                                                                            \
+        }                                                                                \
+        uint32_t ix = IDX(k);                                                            \
+        for (; i < n; i++) {                                                             \
+            p[i] = (uint16_t)DIMMED((uint32_t)tq[i & 3][ix]);                            \
+            if (--reps == 0) {                                                           \
+                k++;                                                                     \
+                ix = IDX(k);                                                             \
+                reps = nxt;                                                              \
+                if (x3_2) nxt = 3 - nxt;                                                 \
+            }                                                                            \
+        }                                                                                \
+    } while (0)
     switch (ln.fmt) {
     case FRANK_PX_PAL8: {
         const uint8_t *src = ln.px;
+#define IDX_PAL8(k) ((uint32_t)src[k])
+        if (grille) {
+            GRILLE(IDX_PAL8);
+            break;
+        }
         const uint16_t *pal = ln.pal ? ln.pal : pal12;
 #define FETCH_PAL8(k) DIMMED((uint32_t)pal[src[k]])
         BUILD(FETCH_PAL8);
@@ -1352,8 +1397,13 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
     }
     case FRANK_PX_PAL4: {
         const uint8_t *src = ln.px;
+#define IDX_PAL4(k) ((uint32_t)(src[(k) >> 1] >> (((k) & 1) ? 0 : 4)) & 15u)
+        if (grille) {
+            GRILLE(IDX_PAL4);
+            break;
+        }
         const uint16_t *pal = ln.pal ? ln.pal : pal12;
-#define FETCH_PAL4(k) DIMMED((uint32_t)pal[(src[(k) >> 1] >> (((k) & 1) ? 0 : 4)) & 15])
+#define FETCH_PAL4(k) DIMMED((uint32_t)pal[IDX_PAL4(k)])
         BUILD(FETCH_PAL4);
         break;
     }
@@ -1374,6 +1424,7 @@ static void __not_in_flash_func(on_line_built)(uint32_t out_line, psxv_line_t *l
         break;
     }
 #undef BUILD
+#undef GRILLE
 #undef PUT1
 #undef ADVANCE
 #undef DIMMED
@@ -1505,6 +1556,7 @@ void frank_video_start(void) {
     started = true;
     psxv_start();
     video_running = true;
+    clock_drive_started();
 }
 uint32_t frank_video_frame_count(void) { return psxv_frame_count; }
 const char *frank_video_backend(void) { return "hstx"; }
@@ -1763,7 +1815,8 @@ static void __not_in_flash_func(picture)(uint32_t l, uint32_t y, uint16_t *it, u
     /* a row's next output line, the same: the numbers of the line before
      * (its page outlives this line with four pages and more: HDMI_LUT_LEAD) */
     if (TL_PAGES >= 4 && l == last_line + 1 && row == last_row && ln.px == last.px && ln.pal == last.pal &&
-        ln.w == last.w && ln.fmt == last.fmt && ln.xscale == last.xscale && ln.flags == last.flags) {
+        ln.pal_odd == last.pal_odd && ln.w == last.w && ln.fmt == last.fmt && ln.xscale == last.xscale &&
+        ln.flags == last.flags) {
         const uint16_t *prev = hdmi_lut_items((slot + 3) & 3);
         memcpy(it + tl.L.blank, prev + tl.L.blank, (size_t)(tl.L.line - tl.L.blank) * 2);
         last_line = l;
@@ -1861,6 +1914,7 @@ void frank_video_start(void) {
     started = true;
     video_core = get_core_num();
     hdmi_lut_start();
+    clock_drive_started();
 }
 uint32_t frank_video_frame_count(void) { return hdmi_lut_frames; }
 const char *frank_video_backend(void) { return "lut"; }
@@ -1991,7 +2045,10 @@ void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int strid
 #endif
 
 void frank_video_set_dvi(bool dvi) { hdmi_pio_set_dvi(dvi || FRANK_VIDEO_DVI || dvi_forced); }
-void frank_video_start(void) { psxv_start(); }
+void frank_video_start(void) {
+    psxv_start();
+    clock_drive_started();
+}
 uint32_t frank_video_frame_count(void) { return psxv_frame_count; }
 const char *frank_video_backend(void) { return "pio"; }
 static bool backend_mode(int w, int h) {
@@ -2260,6 +2317,36 @@ int frank_video_output(void) {
 }
 int frank_video_probe(void) { return frank_video_output(); }
 bool frank_video_select_output(int output) { return output == frank_video_output(); }
+
+/* ---- the HDMI clock pair's drive (pico-speccy's hdmi_set_clock_drive) ---- */
+#ifndef FRANK_HDMI_SOFT_CLK
+#define FRANK_HDMI_SOFT_CLK 0
+#endif
+#if defined(FRANK_VIDEO_HDMI_CLK) && !FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV && \
+    !FRANK_VIDEO_OUT_TFT
+#define FRANK_VIDEO_HDMI_OUT 1
+#include "hardware/gpio.h"
+#else
+#define FRANK_VIDEO_HDMI_OUT 0
+#endif
+static bool clk_soft = FRANK_HDMI_SOFT_CLK, clk_set = FRANK_HDMI_SOFT_CLK, clk_pins;
+static void __attribute__((unused)) clock_drive_apply(void) {
+#if FRANK_VIDEO_HDMI_OUT
+    for (unsigned i = 0; i < 2; i++) {
+        gpio_set_drive_strength(FRANK_VIDEO_HDMI_CLK + i, clk_soft ? GPIO_DRIVE_STRENGTH_8MA : GPIO_DRIVE_STRENGTH_12MA);
+        gpio_set_slew_rate(FRANK_VIDEO_HDMI_CLK + i, clk_soft ? GPIO_SLEW_RATE_SLOW : GPIO_SLEW_RATE_FAST);
+    }
+#endif
+}
+static void __attribute__((unused)) clock_drive_started(void) {
+    clk_pins = true;
+    if (clk_set) clock_drive_apply();   /* else the back-end's own pads stand */
+}
+void frank_video_set_clock_drive(bool soft) {
+    clk_soft = soft;
+    clk_set = true;
+    if (clk_pins) clock_drive_apply();
+}
 
 void __attribute__((noreturn)) __not_in_flash_func(frank_video_run)(void (*idle)(void)) {
 #if FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_VGA_SCAN

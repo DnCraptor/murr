@@ -316,6 +316,36 @@ static void VGA_O2 __not_in_flash_func(line_palette)(const frank_line_t *ln, uin
         return;
     }
 #endif
+#if FRANK_VIDEO_GRILLE
+    if (ln->pal_odd) {   /* a CRT grille: each column mod 4 its own palette */
+        const uint16_t *odd = (const uint16_t *)ln->pal_odd;
+        const uint32_t np = ln->fmt == FRANK_PX_PAL4 ? 16 : 256;
+        const bool g4 = (f & FRANK_LINE_GRILLE4) != 0;
+        const uint16_t *tp[4] = {pal, odd, g4 ? odd + np : pal, g4 ? odd + 2 * np : odd};
+        for (uint32_t c = 0; c < 4; c++) {
+            const uint16_t *tc = tp[c];
+            uint8_t *lc = m->l.lut[c];
+            const uint32_t sh = c & 1 ? 8 : 0;
+            if (colour == FRANK_VGA_DITHER4) {
+                const uint16_t *g = m->t.q.gb[y & 3][c >> 1 & 1], *r = m->t.q.r[y & 3][c >> 1 & 1];
+                for (uint32_t i = 0; i < n; i++) {
+                    const uint32_t v = dim(tc[i], f);
+                    lc[i] = (uint8_t)((g[v & 0xff] | r[v >> 8 & 15]) >> sh);
+                }
+            } else {
+                const uint16_t *pp = m->t.pair[y & 1];
+                if (!g4) {   /* pitch 2: columns 2 and 3 are 0 and 1 again */
+                    uint8_t *l2 = m->l.lut[c + 2];
+                    for (uint32_t i = 0; i < n; i++) lc[i] = l2[i] = (uint8_t)(pp[dim(tc[i], f) & 0xfff] >> sh);
+                    if (c == 1) break;
+                    continue;
+                }
+                for (uint32_t i = 0; i < n; i++) lc[i] = (uint8_t)(pp[dim(tc[i], f) & 0xfff] >> sh);
+            }
+        }
+        return;
+    }
+#endif
     if (colour == FRANK_VGA_DITHER4) {
         const uint32_t yy = y & 3;
         const uint16_t *g0 = m->t.q.gb[yy][0], *g1 = m->t.q.gb[yy][1];

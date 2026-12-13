@@ -59,6 +59,7 @@
 #define frank_video_spare FV_NAME(frank_video_spare)
 #define frank_video_tft_brightness FV_NAME(frank_video_tft_brightness)
 #define frank_video_tft_panel FV_NAME(frank_video_tft_panel)
+#define frank_video_set_clock_drive FV_NAME(frank_video_set_clock_drive)
 #define frank_video_run FV_NAME(frank_video_run)
 #define frank_video_output FV_NAME(frank_video_output)
 #define frank_video_probe FV_NAME(frank_video_probe)

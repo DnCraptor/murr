@@ -17,7 +17,8 @@
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-static const unsigned clocks[] = {252, 378, 504, 540};
+static const unsigned clocks[] = {252, 378, 504, 540, 630};
+#define N_CLOCKS (sizeof clocks / sizeof clocks[0])
 static const char *const vb_name[] = {"hstx", "pio_lut", "pio", "vga_pio", "vga_hstx", "softtv", "tv", "tft"};
 
 /* a row (mode m, back-end vb, clock mhz) exists and has these totals */
@@ -56,7 +57,7 @@ int main(void) {
     int answered = 0;
     for (int m = 0; m < FRANK_MODE_COUNT; m++)
         for (int vb = 0; vb < 8; vb++)
-            for (unsigned c = 0; c < 4; c++) {
+            for (unsigned c = 0; c < N_CLOCKS; c++) {
                 frank_timing_t t;
                 if (!frank_video_timing(m, vb, clocks[c], &t)) continue;
                 answered++;
@@ -79,7 +80,7 @@ int main(void) {
     expect(FRANK_MODE_640x480_60, FRANK_VB_PIO, 504, 800, 525, 25200000);
     for (int vb = FRANK_VB_SOFTTV; vb <= FRANK_VB_TFT; vb++) expect_none(FRANK_MODE_640x480_60, vb, 504);
     /* the single-output displays: their own rows, no one else's */
-    for (unsigned c = 0; c < 4; c++) {
+    for (unsigned c = 0; c < N_CLOCKS; c++) {
         expect(FRANK_MODE_TV_PAL, FRANK_VB_SOFTTV, clocks[c], 480, 312, 7500000);
         expect(FRANK_MODE_TV_PAL, FRANK_VB_TV, clocks[c], 480, 312, 7500000);
         expect(FRANK_MODE_TV_NTSC, FRANK_VB_TV, clocks[c], 480, 262, 7552000);
@@ -105,7 +106,8 @@ int main(void) {
         expect(FRANK_MODE_640x480_50, FRANK_VB_VGA_PIO, clocks[c], 840, 512, 21000000);
         expect(FRANK_MODE_800x600_50, FRANK_VB_VGA_PIO, clocks[c], 1108, 628, 42000000);
     }
-    /* VGA on HSTX (vga_scan's PWM): the same rows, at every clock */
+    /* VGA on HSTX (vga_scan's PWM): the same rows, at every clock but 630 (its own
+     * 26.25 MHz rows, below) */
     for (unsigned c = 0; c < 4; c++) {
         static const int vga_modes[] = {FRANK_MODE_640x480_60, FRANK_MODE_640x480_50, FRANK_MODE_720x480_60,
                                         FRANK_MODE_720x576_50, FRANK_MODE_800x600_50, FRANK_MODE_800x600_60};
@@ -135,6 +137,34 @@ int main(void) {
         CHECK(!frank_vga_hstx_div(504000000, 19890000, &d, &k), "19.89 MHz has no HSTX divider");
     }
     expect(FRANK_MODE_640x480_60, FRANK_VB_HSTX, 540, 856, 525, 27000000);
+    /* 630 (pico-speccy's): PIO at divider 2.5 / 25 / 30, HSTX's own twins, no big
+     * modes and no 75 / 90 Hz */
+    expect(FRANK_MODE_640x480_60, FRANK_VB_PIO_LUT, 630, 800, 525, 25200000);
+    expect(FRANK_MODE_720x576_50, FRANK_VB_PIO_LUT, 630, 832, 605, 25200000);
+    expect(FRANK_MODE_640x480_50, FRANK_VB_VGA_PIO, 630, 840, 512, 21000000);
+    expect(FRANK_MODE_720x576_50, FRANK_VB_VGA_PIO, 630, 824, 611, 25200000);
+    expect(FRANK_MODE_800x600_50, FRANK_VB_VGA_PIO, 630, 1108, 628, 42000000);
+    expect(FRANK_MODE_640x480_60, FRANK_VB_HSTX, 630, 1000, 525, 31500000);
+    expect(FRANK_MODE_640x480_50, FRANK_VB_HSTX, 630, 1000, 645, 31500000);
+    expect(FRANK_MODE_720x576_50, FRANK_VB_HSTX, 630, 1040, 605, 31500000);
+    expect(FRANK_MODE_720x480_60, FRANK_VB_HSTX, 630, 1040, 505, 31500000);
+    expect(FRANK_MODE_640x480_60, FRANK_VB_VGA_HSTX, 630, 832, 526, 26250000);
+    expect(FRANK_MODE_640x480_50, FRANK_VB_VGA_HSTX, 630, 1048, 513, 26250000);
+    expect(FRANK_MODE_720x576_50, FRANK_VB_VGA_HSTX, 630, 856, 612, 26250000);
+    expect(FRANK_MODE_720x480_60, FRANK_VB_VGA_HSTX, 630, 856, 511, 26250000);
+    {
+        static const int none630[] = {FRANK_MODE_800x600_50, FRANK_MODE_800x600_60, FRANK_MODE_800x600_72, FRANK_MODE_640x480_90,
+                                      FRANK_MODE_640x480_75, FRANK_MODE_720x480_90, FRANK_MODE_720x576_75, FRANK_MODE_1024x768,
+                                      FRANK_MODE_1280x720_50, FRANK_MODE_1280x720_60, FRANK_MODE_1440x576_50, FRANK_MODE_1440x480_60};
+        for (unsigned i = 0; i < sizeof none630 / sizeof none630[0]; i++) {
+            expect_none(none630[i], FRANK_VB_HSTX, 630);
+            expect_none(none630[i], FRANK_VB_PIO_LUT, 630);
+        }
+        int d = 0, k = 0;
+        CHECK(frank_vga_hstx_div(630000000, 26250000, &d, &k) && d == 4 && k == 6, "26.25 MHz at 630: %d / %d", d, k);
+    }
+    expect_fit(FRANK_MODE_640x480_50, FRANK_VB_HSTX, 630, PENTAGON_NS, 645);
+    expect_fit(FRANK_MODE_640x480_50, FRANK_VB_HSTX, 630, ZX48_NS, 629);
     expect(FRANK_MODE_640x480_50, FRANK_VB_HSTX, 540, 856, 646, 27000000);
     expect(FRANK_MODE_720x480_60, FRANK_VB_HSTX, 540, 864, 521, 27000000);
     expect(FRANK_MODE_720x576_50, FRANK_VB_HSTX, 540, 864, 625, 27000000);
@@ -329,7 +359,7 @@ int main(void) {
         CHECK(frank_iec_rate_code(44100) == 0 && frank_iec_rate_code(48000) == 2 && frank_iec_rate_code(32000) == 3, "IEC codes");
     }
     if (fails) { printf("%d failures\n", fails); return 1; }
-    printf("video_modes_test: %d rows at the four clocks, %d HDMI row-rates (%d with N moved off the table's), all checks passed\n",
+    printf("video_modes_test: %d rows at the five clocks, %d HDMI row-rates (%d with N moved off the table's), all checks passed\n",
            answered, acr_rows, acr_moved);
     return 0;
 }

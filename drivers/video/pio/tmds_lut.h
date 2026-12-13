@@ -523,6 +523,49 @@ TL_KERNELS(rgb555, TL_IDX555, TL_COLD, 0)
 #endif
 
 typedef int (*tl_kernel_fn)(tl_t *, uint16_t *, int, const void *, const uint16_t *, uint32_t, uint32_t, uint32_t, int, uint32_t);
+
+/* The CRT grille (frank_line_t.pal_odd) on x2 and x4 lines, a page a line: a
+ * slot is one source pixel, its two output pixels from two of the four
+ * palettes tp (the active area's columns mod 4: tp[0], tp[1] on a slot at a
+ * column 0 mod 4, tp[2], tp[3] at 2), encoded as a pair (tab_mix: DC-balanced
+ * as hires pixels are). The key: the index, plus 256 on a column 2 slot of a
+ * pitch-4 grille (g4 1; 0 at pitch 2, where tp[2], tp[3] are tp[0], tp[1]).
+ * ph0: the phase of slot 0; sh: 1 at x2, 2 at x4. FRANK_VIDEO_GRILLE builds. */
+#if FRANK_VIDEO_GRILLE && TL_PAIRS && (TL_SCALES & 0xa)
+#define TL_KERNEL_G(NAME, IDX)                                                                           \
+    TL_FN int NAME(tl_t *t, uint16_t *dst, int w, const void *px, const uint16_t *const *tp, uint32_t flags, \
+                   uint32_t o, uint32_t base, uint32_t ph0, uint32_t g4, uint32_t sh) {                 \
+        uint16_t *const map = t->map;                                                                    \
+        const uint32_t tag = (uint32_t)t->gen << 10;                                                     \
+        uint32_t key = 0xFFFFFFFFu, cur = 0;                                                             \
+        int n = 0;                                                                                       \
+        for (int s = 0; s < w; s++) {                                                                    \
+            const uint32_t p = o + 2u * (uint32_t)s;                                                     \
+            const uint32_t a = p >> sh, ia = IDX(a), ph = (ph0 + (uint32_t)s) & g4;                      \
+            TL_LOOKUP(ia + (ph << 8), tl_enc_pair(t, TL_CUR_, tl_dim(tp[2 * ph][ia], flags),             \
+                                                  tl_dim(tp[2 * ph + 1][ia], flags)));                   \
+        }                                                                                                \
+        return n;                                                                                        \
+    }
+typedef int (*tl_grille_fn)(tl_t *, uint16_t *, int, const void *, const uint16_t *const *, uint32_t, uint32_t,
+                            uint32_t, uint32_t, uint32_t, uint32_t);
+#if TL_FORMATS & 1
+TL_KERNEL_G(tl_g_pal8, TL_IDX8)
+#define TL_G_PAL8 tl_g_pal8
+#else
+#define TL_G_PAL8 NULL
+#endif
+#if TL_FORMATS & 2
+TL_KERNEL_G(tl_g_pal4, TL_IDX4)
+#define TL_G_PAL4 tl_g_pal4
+#else
+#define TL_G_PAL4 NULL
+#endif
+static const tl_grille_fn tl_grille[2] = {TL_G_PAL8, TL_G_PAL4};
+#define TL_GRILLE 1
+#else
+#define TL_GRILLE 0
+#endif
 #define TL_K_ROW(FMT) {TL_K_X1(FMT), TL_K_X2(FMT), TL_K_X3(FMT), TL_K_X4(FMT), TL_K_X3_2(FMT)}
 static const tl_kernel_fn tl_kernels[4][5] = {TL_K_ROW_PAL8, TL_K_ROW_PAL4, TL_K_ROW_RGB444, TL_K_ROW_RGB555};
 
@@ -545,6 +588,18 @@ static inline bool tl_active(tl_t *t, uint16_t *it, int page, const frank_line_t
     if (w > L->pic_w) w = L->pic_w;
     tl_fill(dst, w, L->pic_w, TL_E_BORDER);
     if (!w) return true;
+#if TL_GRILLE
+    if (ln->pal_odd && ln->fmt <= FRANK_PX_PAL4 && !x3_2 && (xs == 2 || xs == 4) && tl_grille[ln->fmt]) {
+        const uint16_t *odd = (const uint16_t *)ln->pal_odd;
+        const uint32_t np = ln->fmt == FRANK_PX_PAL4 ? 16 : 256;
+        const bool g4 = (ln->flags & FRANK_LINE_GRILLE4) != 0;
+        const uint16_t *const tp[4] = {pal, odd, g4 ? odd + np : pal, g4 ? odd + 2 * np : odd};
+        tl_reset(t);
+        tl_grille[ln->fmt](t, dst, w, ln->px, tp, ln->flags, (uint32_t)L->src_x, (uint32_t)(TL_FIXED + page * TL_PAGE),
+                           (uint32_t)L->pic_x & 1, g4, xs == 4 ? 2 : 1);
+        return true;
+    }
+#endif
 #if TL_PER_LINE
     tl_reset(t);
     const int n = k(t, dst, w, ln->px, pal, ln->flags, (uint32_t)L->src_x, (uint32_t)(TL_FIXED + page * TL_PAGE), 0, 0);

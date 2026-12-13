@@ -52,6 +52,8 @@ frank_firmware(myfw)                          # the platform, linker script, con
 | `FRANK_CPU_MHZ`, `FRANK_VREG`, `FRANK_PSRAM_MHZ`, `FRANK_FLASH_MHZ`, `FRANK_*_RXDELAY` | a number (`FRANK_VREG`: `VREG_VOLTAGE_1_80`); a compile definition of the firmware's does the same | the board file's (tuned values; at another clock the safe PSRAM / flash maxima) |
 | `FRANK_VIDEO_NO_HIRES` (a compile definition) | `1`: the HSTX line buffers stay 320 pixels wide (3.2 KB of SRAM back); no 640x480 rows, no mode wider than 640, no hires lines | unset |
 | `FRANK_VIDEO_MAX_W` (a compile definition) | the widest output line the firmware builds (HSTX: 12 bytes of SRAM a pixel; the LUT: 8 bytes a pixel per page of the window plus 4 for the four line buffers, 1440 at most) : 800 takes the standard rows and 800x600; the big modes need 1024, 1280, 1440 or 1980 (1280x720 at 378 MHz) | 800 |
+| `FRANK_VIDEO_GRILLE` (a compile definition) | `1`: a line's CRT grille is taken (`frank_line_t.pal_odd`, `FRANK_LINE_GRILLE4`: a palette per output column mod 2 or mod 4, pico-speccy's aperture grille) on VGA (not PWM), the LUT (a page a line, x2 / x4 lines) and HSTX's line builder; about 1.5 KB of SRAM on HSTX, 1.6 KB on VGA, 1.2 KB on the LUT | `0`: `pal_odd` ignored |
+| `FRANK_HDMI_SOFT_CLK` (a compile definition) | `1`: the HDMI clock pair from power-on at 8 mA with a slow slew (pico-speccy's `HDMI_SOFT_CLK`, for sinks that lose lock on a sharp clock); at run time `frank_video_set_clock_drive(soft)`, on HSTX, LUT, `hdmi_pio` and `murm` | `0`: 12 mA, fast slew |
 
 The LUT back-end's SRAM by its knobs, `nm -S` on `examples/video` for M2 at 378 MHz (built
 with `FRANK_VIDEO_MAX_W` 1980, so the window takes 1440-pixel lines; a firmware at the

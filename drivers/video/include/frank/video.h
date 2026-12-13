@@ -278,8 +278,14 @@ enum {
 #ifndef FRANK_VIDEO_MAX_W
 #define FRANK_VIDEO_MAX_W 800
 #endif
+/* FRANK_VIDEO_GRILLE=1 (a compile definition): the lines' CRT grille
+ * (frank_line_t.pal_odd) is taken; 0, the default, ignores pal_odd and keeps
+ * the SRAM it costs (about 1.5 KB on HSTX, 1.6 KB on VGA, 1.2 KB on the LUT). */
+#ifndef FRANK_VIDEO_GRILLE
+#define FRANK_VIDEO_GRILLE 0
+#endif
 
-/* The timing of mode m on back-end vb at clk_sys mhz (252, 378, 504, 540);
+/* The timing of mode m on back-end vb at clk_sys mhz (252, 378, 504, 540, 630);
  * false when that back-end cannot make it at that clock. HSTX: the pixel
  * clock is clk_sys / 5, 10, 15 or 20 (clk_hstx = clk_sys / 1..4, five of
  * its cycles a pixel); PIO HDMI: clk_sys / 10, 15, 20... (a divider of a
@@ -345,7 +351,8 @@ const frank_window_t *frank_video_cur_window(void);
  * back-end takes (bit n = FRANK_PX_n); 0: no line callback here. */
 enum { FRANK_PX_PAL8, FRANK_PX_PAL4, FRANK_PX_RGB444, FRANK_PX_RGB555,
        FRANK_PX_XRGB8888, FRANK_PX_PAL8_XRGB };
-enum { FRANK_LINE_DIM = 1, FRANK_LINE_DIM2 = 2 };   /* the line's colours to 3/4, to 1/2 (scanlines) */
+enum { FRANK_LINE_DIM = 1, FRANK_LINE_DIM2 = 2,     /* the line's colours to 3/4, to 1/2 (scanlines) */
+       FRANK_LINE_GRILLE4 = 4 };                    /* pal_odd is three palettes: a grille of pitch 4 */
 uint32_t frank_video_formats(void);
 
 /* A line, as the callback fills it in (explicit widths: shared with
@@ -356,8 +363,17 @@ typedef struct {
     const void     *px;      /* in SRAM; NULL: the line in the border colour */
     const void     *pal;     /* PAL8 / PAL4: this line's palette, uint16_t RGB444
                                 entries (256 / 16); NULL: the frame palette (set_palette) */
-    const void     *pal_odd; /* NULL, or the palette of the odd output columns (a CRT
-                                grille); not taken yet */
+    const void     *pal_odd; /* NULL, or a CRT grille on a PAL8 / PAL4 line: the palette
+                                (pal's entries, as many) of the odd output columns,
+                                the even ones taking pal; with FRANK_LINE_GRILLE4
+                                three such palettes one after the other, for the
+                                columns 1, 2 and 3 of each four. Columns count from
+                                the active area's left edge, so the mask stays put
+                                whatever the window. The DIM flags dim these too.
+                                Taken by VGA (not PWM), the LUT (a page a line; x2
+                                and x4 lines) and HSTX's line builder, in a firmware
+                                built with FRANK_VIDEO_GRILLE=1; elsewhere the line
+                                shows pal alone */
     uint16_t w;              /* pixels in this line */
     uint8_t  fmt;            /* FRANK_PX_* */
     uint8_t  xscale;         /* output pixels a pixel covers: 2 (a lores line, doubled),
@@ -445,6 +461,14 @@ bool frank_video_pump(void);
  * time (the tables are remade: a frame may flicker). false where the
  * hardware makes the characters (HSTX) and there is nothing to snap. */
 bool frank_video_set_colour_snap(bool on);
+/* HDMI: the clock pair's pads. soft: 8 mA and a slow slew (the clock is the
+ * board's strongest aggressor, next to a data pair: pico-speccy's Video >
+ * HDMI > Clock drive, from m1p1 + Samsung S27AG300N); else 12 mA and a fast
+ * slew, as the data pairs (the Waveshare RP2350B-Plus-W at 378 MHz needs it).
+ * Any time, from any core: pad registers only. The build's default is
+ * FRANK_HDMI_SOFT_CLK; until this is called (or with that default off) a
+ * back-end keeps its own pad setting. A no-op off HDMI. */
+void frank_video_set_clock_drive(bool soft);
 /* PIO LUT: its entry window (34 KB and more, by the knobs) for a firmware's
  * other scanout while this one is not running (pico-amiga's VGA borrows it:
  * one scanout runs per boot). NULL: running, too small, or another back-end. */

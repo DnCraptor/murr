@@ -10,7 +10,7 @@
  * pico-speccy where the two differed by one) and frank-react's 800x600@72.
  * Line counts are totals. A mode has a row per pixel clock the back-ends can
  * make: 25.2 MHz at the 126 MHz multiples (252 / 378 / 504), 27 MHz at 540
- * (pico-speccy's twins), 36 / 37.8 / 50.4 / 33.6 for 800x600. First match
+ * (pico-speccy's twins), 31.5 / 26.25 MHz on HSTX at 630, 36 / 37.8 / 50.4 / 33.6 for 800x600. First match
  * wins, so the clock-specific rows come first.
  *
  * The 75 / 90 Hz set and the big modes are pico-speccy's video_mode_table.h
@@ -51,6 +51,22 @@ typedef struct {
 #define TF (1u << FRANK_VB_TFT)
 
 static const row_t rows[] = {
+    /* ---- clk_sys 630 (pico-speccy's 630 MHz, video_mode_table.h's twins): PIO
+     * HDMI runs the 25.2 MHz rows below at divider 2.5, VGA PIO at 25 / 30, so
+     * only HSTX needs rows of its own. clk_hstx is clk_sys / 1..4: 630 / 4 =
+     * 157.5 MHz. HDMI: 31.5 MHz (five cycles a pixel), every line 1.25x the
+     * 25.2 MHz one's (1000 / 1040 px), the same line rate and count, the
+     * blanking grown. VGA: 26.25 MHz (k 6), the line chosen for the 25.2 MHz
+     * rows' line rate (832 / 1048 / 856 px). The big modes and 75 / 90 Hz are
+     * not offered at 630. ---- */
+    {FRANK_MODE_640x480_60, H, 630, {31500000, 640, 80, 120, 160, 480, 10, 2, 33, 1, 1, 60, 0}},
+    {FRANK_MODE_640x480_50, H, 630, {31500000, 640, 80, 120, 160, 480, 10, 2, 153, 1, 1, 50, 0}},
+    {FRANK_MODE_720x576_50, H, 630, {31500000, 720, 32, 128, 160, 576, 5, 5, 19, 1, 1, 50, 0}},
+    {FRANK_MODE_720x480_60, H, 630, {31500000, 720, 32, 128, 160, 480, 10, 2, 13, 1, 1, 60, 0}},
+    {FRANK_MODE_640x480_60, VH, 630, {26250000, 640, 16, 96, 80, 480, 10, 2, 34, 1, 1, 60, 0}},
+    {FRANK_MODE_640x480_50, VH, 630, {26250000, 640, 92, 120, 196, 480, 10, 2, 21, 1, 1, 50, 0}},
+    {FRANK_MODE_720x576_50, VH, 630, {26250000, 720, 20, 52, 64, 576, 4, 6, 26, 1, 1, 50, 0}},
+    {FRANK_MODE_720x480_60, VH, 630, {26250000, 720, 20, 52, 64, 480, 20, 2, 9, 1, 1, 60, 0}},
     /* ---- clk_sys 540: 25.2 MHz would be 540 / 21.4, so the standard modes run at
      * 27 MHz (540 / 20) on the CEA 576p / 480p lines, 800x600 at 36 (540 / 15) ---- */
     /* 720x576 @50: CEA 576p, 864 x 625, 50.00 Hz, VIC 17 */

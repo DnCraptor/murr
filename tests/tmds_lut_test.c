@@ -168,7 +168,7 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
     tl_layout(&t, &tm);
     tl_fixed(&t, true, true, terc4);
     for (int i = 0; i < 256; i++) frame_pal[i] = (uint16_t)(rnd() & 0xfff);
-    int lines = 0, refused = 0, paired = 0;
+    int lines = 0, refused = 0, paired = 0, grilled = 0;
     for (int n = 0; n < rounds; n++, lines++) {
         frank_line_t ln;
         memset(&ln, 0, sizeof ln);
@@ -197,6 +197,18 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
             else px4[x >> 1] |= (uint8_t)(v & 15);
         }
         ln.px = ln.fmt == FRANK_PX_PAL8 ? (const void *)px8 : ln.fmt == FRANK_PX_PAL4 ? (const void *)px4 : (const void *)px16;
+        /* the CRT grille: x2 and x4 palette lines, half of them, pitch 2 or 4 */
+        static uint16_t odd[3 * 256];
+        const uint32_t np = ln.fmt == FRANK_PX_PAL4 ? 16 : 256;
+        /* (a build without FRANK_VIDEO_GRILLE gets pal_odd too, and must show pal alone) */
+        const bool odd_on = ln.fmt <= FRANK_PX_PAL4 && (ln.xscale == 2 || ln.xscale == 4) && (n & 64);
+        const bool gr = TL_GRILLE && odd_on;
+        if (odd_on) {
+            for (int i = 0; i < 3 * 256; i++) odd[i] = (uint16_t)(rnd() & 0xfff);
+            ln.pal_odd = odd;
+            if (n & 128) ln.flags |= FRANK_LINE_GRILLE4;
+            grilled += gr;
+        }
         /* the window: x and w even in the active area, src_x even */
         frank_window_t w;
         memset(&w, 0, sizeof w);
@@ -244,7 +256,16 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
             const uint32_t a = src_of[w.src_x + 2 * x], b = src_of[w.src_x + 2 * x + 1];
             const uint32_t ca = src_colour(&ln, frame_pal, a), cb = src_colour(&ln, frame_pal, b);
             uint32_t want[4];
-            if (a == b || ca == cb || !pair_ok(&ln, a, b)) tmds_doubled(want, ca, tab_r, tab_gb);
+            if (gr) {   /* the slot's two columns from their palettes */
+                const uint32_t ix = ln.fmt == FRANK_PX_PAL8 ? ((const uint8_t *)ln.px)[a]
+                                                            : (((const uint8_t *)ln.px)[a >> 1] >> ((a & 1) ? 0 : 4)) & 15u;
+                const bool g4 = (ln.flags & FRANK_LINE_GRILLE4) != 0;
+                const uint16_t *pal = ln.pal ? (const uint16_t *)ln.pal : frame_pal;
+                const uint16_t *tp[4] = {pal, odd, g4 ? odd + np : pal, g4 ? odd + 2 * np : odd};
+                const uint32_t col = 2u * (uint32_t)(t.L.pic_x + x);   /* the active area's column */
+                tmds_pair(want, (uint16_t)tl_dim(tp[col & 3][ix], ln.flags), (uint16_t)tl_dim(tp[(col + 1) & 3][ix], ln.flags),
+                          tab_r, tab_gb, mix);
+            } else if (a == b || ca == cb || !pair_ok(&ln, a, b)) tmds_doubled(want, ca, tab_r, tab_gb);
             else {
                 tmds_pair(want, (uint16_t)ca, (uint16_t)cb, tab_r, tab_gb, mix);
                 paired++;
@@ -277,7 +298,8 @@ static int lut_check(const uint32_t tab_r[16][4], const uint32_t tab_gb[256][4],
         CHECK(t.n <= TL_PAGE, "line %d: %d entries", n, t.n);
 #endif
     }
-    printf("  %d lines, %d refused (a format or scale left out), %d mixed slots\n", lines, refused, paired);
+    printf("  %d lines, %d refused (a format or scale left out), %d mixed slots, %d with a grille\n", lines, refused,
+           paired, grilled);
     return lines;
 }
 

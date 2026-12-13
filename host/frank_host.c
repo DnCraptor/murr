@@ -175,6 +175,7 @@ static bool host_dvi;
 void frank_video_force_dvi(void) { host_dvi = true; }
 bool frank_video_dvi_forced(void) { return host_dvi; }
 void frank_video_set_composite_pal(bool pal) { (void)pal; }
+void frank_video_set_clock_drive(bool soft) { (void)soft; }
 void frank_video_run(void (*idle)(void)) {   /* "core 1": the window is drawn by the main thread */
     for (;;) {
         if (idle) idle();

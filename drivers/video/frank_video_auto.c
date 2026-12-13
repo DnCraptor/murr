@@ -109,6 +109,8 @@ void fvh_frank_video_tft_brightness(int level);
 void fvv_frank_video_tft_brightness(int level);
 void fvh_frank_video_tft_panel(uint8_t madctl, bool invert);
 void fvv_frank_video_tft_panel(uint8_t madctl, bool invert);
+void fvh_frank_video_set_clock_drive(bool soft);
+void fvv_frank_video_set_clock_drive(bool soft);
 void __attribute__((noreturn)) fvh_frank_video_run(void (*idle)(void));
 void __attribute__((noreturn)) fvv_frank_video_run(void (*idle)(void));
 
@@ -252,4 +254,8 @@ void frank_video_tft_brightness(int level) {
 void frank_video_tft_panel(uint8_t madctl, bool invert) {
     if (is_vga()) fvv_frank_video_tft_panel(madctl, invert);
     else fvh_frank_video_tft_panel(madctl, invert);
+}
+void frank_video_set_clock_drive(bool soft) {
+    if (is_vga()) fvv_frank_video_set_clock_drive(soft);
+    else fvh_frank_video_set_clock_drive(soft);
 }

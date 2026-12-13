@@ -26,6 +26,8 @@
  *   ~C phase N~         PWM's four sub-samples rotated by N (0..3)
  * On the PIO LUT:
  *   ~C snap N~          colours snapped to one TMDS character twice (an MS2130 capture card)
+ * On HDMI:
+ *   ~C clk N~           the clock pair: 12 mA fast (0) or 8 mA slow (1)
  * On the TFT (FRANK_VIDEO_OUT=tft):
  *   ~C bl N~            the backlight, 0..10
  * A strip at the bottom of the picture names the mode and the settings, so
@@ -231,6 +233,12 @@ static void cmd_stat(const char *a) {
 #endif
 }
 
+static void cmd_clk(const char *a) {
+    const bool soft = strtol(a, NULL, 0) != 0;
+    frank_video_set_clock_drive(soft);
+    printf("hdmi clock drive %s\n", soft ? "soft (8 mA, slow)" : "normal (12 mA, fast)");
+}
+
 static void cmd_snap(const char *a) {
     const bool on = strtol(a, NULL, 0) != 0;
     printf("colour snap %s%s\n", on ? "on" : "off",
@@ -403,6 +411,13 @@ static void convert_frame(void) {
     }
 }
 
+/* the CRT grille (pal_odd): pico-speccy's profiles, /256 for the columns
+ * 1, 2, 3 of each four; 1..3 pitch 4, 4..6 pitch 2 (column 3 = column 1) */
+static const uint16_t grille_mask[7][3] = {{256, 256, 256}, {228, 200, 228}, {207, 159, 207}, {186, 115, 186},
+                                           {171, 256, 171}, {148, 256, 148}, {128, 256, 128}};
+static volatile int grille;
+static uint16_t grille8[3][256], grille4[3][16];   /* the palettes of the columns 1, 2, 3 */
+
 static void __not_in_flash_func(line_cb)(uint32_t r, uint32_t sub, frank_line_t *o) {
     if (r >= FMT_H) {
         o->px = NULL;
@@ -430,6 +445,10 @@ static void __not_in_flash_func(line_cb)(uint32_t r, uint32_t sub, frank_line_t 
         break;
     }
     if (sub) o->flags = dim == 2 ? FRANK_LINE_DIM2 : dim == 1 ? FRANK_LINE_DIM : 0;
+    if (grille && (o->fmt == FRANK_PX_PAL8 || o->fmt == FRANK_PX_PAL4)) {
+        o->pal_odd = o->fmt == FRANK_PX_PAL4 ? (const void *)grille4[0] : (const void *)grille8[0];
+        if (grille <= 3) o->flags |= FRANK_LINE_GRILLE4;
+    }
 }
 
 static void cmd_fmt(const char *a) {
@@ -467,6 +486,30 @@ static void cmd_dim(const char *a) {
     frank_video_set_line_callback(line_cb);
     printf("dim %d (%s)\n", dim, dim == 2 ? "half" : dim == 1 ? "3/4" : "off");
     draw_status();
+}
+
+static uint16_t grille_col(const uint8_t *c, uint32_t m) {
+    return (uint16_t)((c[0] * m >> 12) << 8 | (c[1] * m >> 12) << 4 | c[2] * m >> 12);
+}
+
+static void cmd_grille(const char *a) {
+    const int g = (int)strtol(a, NULL, 0);
+    if (g < 0 || g > 6) {
+        printf("grille: 0 off, 1..3 pitch 4 (soft .. strong), 4..6 pitch 2 (now %d)\n", grille);
+        return;
+    }
+    grille = 0;   /* (the line callback sees the palettes whole) */
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 256; i++) grille8[k][i] = grille_col(rgb[i], grille_mask[g][k]);
+        for (int i = 0; i < 16; i++) {   /* PAL4: pal4_12's colours, from rgb as cmd_fmt picks them */
+            const int s = i < 8 ? i : i == 15 ? 255 : 16 + (i - 8) * 9 + 4;
+            grille4[k][i] = grille_col(rgb[s], grille_mask[g][k]);
+        }
+    }
+    grille = g;
+    if (fmt == FMT_ROWS) fmt = FMT_PAL8;
+    frank_video_set_line_callback(line_cb);
+    printf("grille %d (%s)\n", g, !g ? "off" : g <= 3 ? "pitch 4" : "pitch 2");
 }
 
 static void cmd_fit(const char *a) {
@@ -558,6 +601,7 @@ int main(void) {
     frank_console_add("scale", cmd_scale, "1|1.5|2|3|4: the picture at that scale, centred, cut if bigger");
     frank_console_add("fmt", cmd_fmt, "pal8|pal4|rgb444|rgb555: the picture as lines of that format");
     frank_console_add("dim", cmd_dim, "0|1|2: scanlines (the second line of a row at 3/4, 1/2)");
+    frank_console_add("grille", cmd_grille, "0..6: the CRT grille (pal_odd): 1..3 pitch 4, 4..6 pitch 2");
     frank_console_add("fit", cmd_fit, "NS: a 50 / 75 Hz mode fitted to an emulated frame of NS ns (0: off)");
     frank_console_add("aspect", cmd_aspect, "0|1: the AVI InfoFrame's aspect, 4:3 or 16:9");
     frank_console_add("hz", cmd_hz, "[S]: lines, frames and audio frames a second, measured over S s (2)");
@@ -565,6 +609,7 @@ int main(void) {
     frank_console_add("vga", cmd_vga, "[0..4]: VGA's colour: solid, checker, dither, dither4, pwm");
     frank_console_add("phase", cmd_phase, "0..3: VGA PWM's sub-samples rotated");
     frank_console_add("bl", cmd_bl, "0..10: the TFT's backlight");
+    frank_console_add("clk", cmd_clk, "0|1: the HDMI clock pair at 12 mA fast or 8 mA slow");
     frank_console_add("snap", cmd_snap, "0|1: PIO LUT colours snapped for a capture card");
 
     draw_background();
