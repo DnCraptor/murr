@@ -181,10 +181,19 @@ uint32_t frank_hdmi_audio_consumed(void);
 /* frames the output wanted and the ring did not hold (silence went out):
  * the firmware's feed fell behind by more than the ring (a PERF counter) */
 uint32_t frank_hdmi_audio_starved(void);
-/* 32000, 44100 (the default) or 48000: the rate the islands announce and the
- * ring plays at, before start or at a mode change. HSTX only today: false
- * where the back-end keeps 44.1 (hdmi_pio) or has no sound (murm, VGA). */
+/* 32000, 44100 (the default) or 48000: the rate the islands announce (ACR,
+ * the audio InfoFrame, the IEC 60958 channel status) and the ring plays at.
+ * Any time: taken from the next frame. HSTX, the LUT and hdmi_pio; false
+ * for another rate or where there is no sound (murm, VGA, composite).
+ * frank_audio_init(FRANK_AUDIO_HDMI, rate) calls it. */
 bool frank_hdmi_audio_rate(uint32_t hz);
+/* the ACR's N and CTS for a pixel clock and a rate (pure C, the back-ends'
+ * and the host test's): the recommended N, or the nearest one that makes
+ * CTS whole (a fixed CTS rounded off would play the ring fast or slow);
+ * false for a rate other than 32000 / 44100 / 48000 */
+bool frank_hdmi_acr(uint32_t pixel_hz, uint32_t fs, uint32_t *n, uint32_t *cts);
+/* IEC 60958-3 channel status bits 24-27 for the rate (44.1: 0, 48: 2, 32: 3) */
+uint32_t frank_iec_rate_code(uint32_t fs);
 
 /* ======================================================================
  * The catalogue of modes, the window, lines in the firmware's own format.

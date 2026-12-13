@@ -162,6 +162,49 @@ uint32_t frank_timing_refresh_mhz(const frank_timing_t *t) {
     return ht && vt ? (uint32_t)(((uint64_t)t->pixel_hz * 1000u + (uint64_t)ht * vt / 2) / ((uint64_t)ht * vt)) : 0;
 }
 
+static uint64_t gcd64(uint64_t a, uint64_t b) {
+    while (b) {
+        const uint64_t r = a % b;
+        a = b;
+        b = r;
+    }
+    return a;
+}
+
+/* HDMI 1.4 7.2: 128 fs = f_TMDS x N / CTS. The sink rebuilds the rate from
+ * the two numbers, so a CTS rounded off plays the ring that much fast or slow
+ * against the credit the source keeps from the pixel clock (33.6 MHz at
+ * 44.1 kHz: 37333.33, 9 ppm, a sample every 2.5 s gone from the sink's FIFO).
+ * A real source measures CTS and lets it wander; ours is fixed, so N moves
+ * instead: the recommended N when CTS comes out whole, else the multiple of
+ * 128 fs / gcd(f, 128 fs) nearest to it within 128 fs / 1500 .. / 300. None
+ * there (no row of the catalogue): the recommended N, CTS rounded. */
+bool frank_hdmi_acr(uint32_t pixel_hz, uint32_t fs, uint32_t *n_out, uint32_t *cts_out) {
+    uint32_t n;
+    switch (fs) {
+    case 32000: n = 4096; break;
+    case 44100: n = 6272; break;
+    case 48000: n = 6144; break;
+    default: return false;
+    }
+    const uint64_t d = 128u * (uint64_t)fs;
+    if (pixel_hz && (uint64_t)pixel_hz * n % d) {
+        const uint64_t step = d / gcd64(pixel_hz, d);
+        const uint64_t lo = (d + 1499u) / 1500u, hi = d / 300u;
+        const uint64_t below = (uint64_t)n / step * step, above = below + step;
+        uint64_t best = 0;
+        if (below >= lo && below) best = below;
+        if (above <= hi && (!best || above - n < n - best)) best = above;
+        if (best) n = (uint32_t)best;
+    }
+    if (n_out) *n_out = n;
+    if (cts_out) *cts_out = (uint32_t)(((uint64_t)pixel_hz * n + d / 2) / d);
+    return true;
+}
+
+/* IEC 60958-3 channel status bits 24-27, the sampling frequency */
+uint32_t frank_iec_rate_code(uint32_t fs) { return fs == 48000 ? 0x2u : fs == 32000 ? 0x3u : 0x0u; }
+
 /* can back-end vb make this pixel clock from clk_sys mhz? */
 static bool clock_ok(int vb, unsigned mhz, uint32_t pixel_hz) {
     const uint64_t sys = (uint64_t)mhz * 1000000u;

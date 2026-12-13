@@ -18,6 +18,7 @@
  * (docs/migrations/video-v2.md).
  */
 #include "psx_video.h"
+#include "frank/video.h"
 
 #include "hstx_data_island_queue.h"
 #include "hstx_packet.h"
@@ -621,19 +622,12 @@ static void __scratch_x("") dma_irq_handler_body(void)
 // Public Interface
 // ============================================================================
 
-// ACR N (HDMI spec Table 7-1/7-2 values); CTS = f_TMDS * N / (128 * fs)
+// ACR N and CTS: the recommended N, or the nearest that makes CTS whole
+// (frank_hdmi_acr: a fixed CTS rounded off plays the sink's FIFO dry)
 static void get_acr_params(uint32_t sample_rate, uint32_t *n, uint32_t *cts)
 {
-    switch (sample_rate) {
-        case 32000: *n = 4096; break;
-        case 44100: *n = 6272; break;
-        case 88200: *n = 12544; break;
-        case 176400: *n = 25088; break;
-        case 96000: *n = 12288; break;
-        case 192000: *n = 24576; break;
-        default: *n = 6144; sample_rate = 48000; break;   // 48 kHz
-    }
-    *cts = (uint32_t)((uint64_t)MODE_PIXEL_HZ * *n / (128u * sample_rate));
+    if (!frank_hdmi_acr(MODE_PIXEL_HZ, sample_rate, n, cts))
+        frank_hdmi_acr(MODE_PIXEL_HZ, 48000, n, cts);
 }
 
 static uint32_t audio_rate = 44100;
@@ -641,6 +635,7 @@ static uint32_t audio_rate = 44100;
 static void configure_audio_packets(uint32_t sample_rate)
 {
     audio_rate = sample_rate;
+    hstx_di_queue_set_rate_code(frank_iec_rate_code(sample_rate));
     hstx_di_queue_set_v_total(MODE_V_TOTAL_LINES);
     // samples per line from the line rate (the queue itself assumes 60 Hz)
     hstx_di_queue_set_samples_per_line_fp(

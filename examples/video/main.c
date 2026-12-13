@@ -5,7 +5,8 @@
  * 320x240 8-bit frame buffer in SRAM, shown 2x2 at 640x480@60 by core 1;
  * colour bars, a grey ramp and a box moving one pixel a frame (a frozen
  * capture shows at once), and a 1 kHz tone over HDMI audio.
- * ~C tone HZ~ changes the tone (0: silence), ~C stat~ prints the frame count,
+ * ~C tone HZ~ changes the tone (0: silence), ~C rate R~ the HDMI audio rate
+ * (32000, 44100, 48000: video-v2 phase 4), ~C stat~ prints the frame count,
  * ~C mode N~ switches to a mode of the catalogue (HSTX: 720x576@50, 800x600...).
  * On HSTX, for the bench:
  *   ~C mode~            the catalogue, marked with what this clock allows
@@ -17,7 +18,8 @@
  *   ~C fit NS~          a 50 Hz mode fitted to an emulated frame of NS ns (Pentagon:
  *                       20480000 -> 48.83 Hz; 0: the table's own count)
  *   ~C aspect N~        the AVI InfoFrame says 4:3 (0) or 16:9 (1)
- *   ~C hz~              lines and frames a second, measured over 2 s from frank_video_lines()
+ *   ~C hz [S]~          lines and frames a second, measured over S s (2) from frank_video_lines(),
+ *                       and the audio frames a second against the rate announced, starved frames
  *   ~C cycle S~         every S seconds the next mode the clock allows (0: stop)
  * A strip at the bottom of the picture names the mode and the settings, so
  * that the monitor says what it shows.
@@ -123,6 +125,7 @@ static void text(int x, int y, const char *s) {
 
 static volatile uint8_t xs, ys;
 static volatile int fmt, dim;
+static volatile unsigned audio_rate = 44100;   /* what the islands announce (~C rate~) */
 static uint32_t fit_ns_now;
 static bool wide_now;
 static unsigned sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
@@ -137,9 +140,10 @@ static void draw_status(void) {
     for (int y = STRIP_Y; y < FRANK_VIDEO_H; y++)
         for (int x = 0; x < FRANK_VIDEO_W; x++) fb[y][x] = 7;   /* black */
     const int m = frank_video_mode();
-    snprintf(l1, sizeof l1, "%d %s %ux%u %u.%02uHz VIC%u %s", m, m >= 0 ? frank_mode_name(m) : "own", frank_timing_h_total(t),
+    snprintf(l1, sizeof l1, "%d %s %ux%u %u.%02uHz VIC%u %s %u.%uK", m, m >= 0 ? frank_mode_name(m) : "own", frank_timing_h_total(t),
              frank_timing_v_total(t), (unsigned)(frank_timing_refresh_mhz(t) / 1000),
-             (unsigned)(frank_timing_refresh_mhz(t) % 1000 / 10), t->vic, wide_now ? "16:9" : "4:3");
+             (unsigned)(frank_timing_refresh_mhz(t) % 1000 / 10), t->vic, wide_now ? "16:9" : "4:3", audio_rate / 1000,
+             audio_rate % 1000 / 100);
     snprintf(l2, sizeof l2, "X%s Y%u %s DIM%d FIT%lu %uMHZ W%dX%d", xs_name(), w->yscale, fmt_names[fmt], dim,
              (unsigned long)fit_ns_now, sys_mhz(), w->w, w->h);
     text(2, STRIP_Y + 3, l1);
@@ -162,7 +166,7 @@ static uint32_t phase;
 static void feed_audio(void) {
     uint32_t buf[64];
     while (frank_hdmi_audio_free() >= 64) {
-        const uint32_t step = (uint32_t)(((uint64_t)tone_hz << 32) / 44100u);
+        const uint32_t step = (uint32_t)(((uint64_t)tone_hz << 32) / audio_rate);
         for (int i = 0; i < 64; i++) {
             int32_t tri = (int32_t)(phase >> 16);            /* 0..65535 */
             int16_t s = (int16_t)((tri < 32768 ? tri : 65535 - tri) - 16384);
@@ -177,6 +181,26 @@ static void feed_audio(void) {
 static void cmd_tone(const char *a) {
     tone_hz = (unsigned)strtoul(a, NULL, 0);
     printf("tone %u Hz\n", tone_hz);
+}
+
+/* the HDMI audio rate: the ACR's N / CTS, the audio InfoFrame, the channel
+ * status, the packets a line; the tone follows (its pitch stays) */
+static void cmd_rate(const char *a) {
+    const unsigned r = (unsigned)strtoul(a, NULL, 0);
+    if (!*a) {
+        printf("rate %u Hz\n", audio_rate);
+        return;
+    }
+    if (!frank_hdmi_audio_rate(r)) {
+        printf("rate %u: not on %s (32000, 44100, 48000)\n", r, frank_video_backend());
+        return;
+    }
+    audio_rate = r;
+    uint32_t n = 0, cts = 0;
+    frank_hdmi_acr(frank_video_cur_timing()->pixel_hz, r, &n, &cts);
+    printf("rate %u Hz: ACR N %lu CTS %lu at %lu Hz\n", r, (unsigned long)n, (unsigned long)cts,
+           (unsigned long)frank_video_cur_timing()->pixel_hz);
+    draw_status();
 }
 #else
 #define VIDEO_TEST_AUDIO 0
@@ -445,10 +469,12 @@ static void cmd_aspect(const char *a) {
 
 /* lines and frames a second over 2 s: the refresh as the sink sees it */
 static void cmd_hz(const char *a) {
-    (void)a;
+    unsigned secs = (unsigned)strtoul(a, NULL, 0);
+    if (!secs) secs = 2;
+    const uint32_t s0 = frank_hdmi_audio_starved();
     const uint32_t l0 = frank_video_lines(), f0 = frank_video_frame_count(), t0 = time_us_32();
     const uint32_t a0 = frank_hdmi_audio_consumed();
-    while (time_us_32() - t0 < 2000000u) {
+    while (time_us_32() - t0 < secs * 1000000u) {
         frank_watchdog_feed();
 #if VIDEO_TEST_AUDIO
         feed_audio();
@@ -466,8 +492,9 @@ static void cmd_hz(const char *a) {
            (unsigned long)(frames * 100 / t % 100), (unsigned long)frank_video_late_lines());
     /* the sink plays at the rate the ACR announces: fewer frames a second
      * than that drain its FIFO (a dropout every so often) */
-    printf("audio: %lu frames/s to the sink (44100 announced), starved %lu\n",
-           (unsigned long)(audio / t), (unsigned long)frank_hdmi_audio_starved());
+    printf("audio: %lu.%02lu frames/s to the sink (%u announced), starved %lu over %u s\n",
+           (unsigned long)(audio / t), (unsigned long)(audio * 100 / t % 100), audio_rate,
+           (unsigned long)(frank_hdmi_audio_starved() - s0), secs);
 }
 
 static volatile unsigned cycle_s;
@@ -480,6 +507,7 @@ int main(void) {
     frank_init("video", FRANK_SDK_VERSION);
 #if VIDEO_TEST_AUDIO
     frank_console_add("tone", cmd_tone, "HZ: the HDMI test tone (0: silence)");
+    frank_console_add("rate", cmd_rate, "[32000|44100|48000]: the HDMI audio rate");
 #endif
     frank_console_add("stat", cmd_stat, "video back-end and frame count");
     frank_console_add("mode", cmd_mode, "[N]: an output mode of the catalogue (no N: the list)");
@@ -488,7 +516,7 @@ int main(void) {
     frank_console_add("dim", cmd_dim, "0|1|2: scanlines (the second line of a row at 3/4, 1/2)");
     frank_console_add("fit", cmd_fit, "NS: a 50 / 75 Hz mode fitted to an emulated frame of NS ns (0: off)");
     frank_console_add("aspect", cmd_aspect, "0|1: the AVI InfoFrame's aspect, 4:3 or 16:9");
-    frank_console_add("hz", cmd_hz, "lines and frames a second, measured over 2 s");
+    frank_console_add("hz", cmd_hz, "[S]: lines, frames and audio frames a second, measured over S s (2)");
     frank_console_add("cycle", cmd_cycle, "S: the next mode every S seconds (0: stop)");
 
     draw_background();

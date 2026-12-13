@@ -279,6 +279,7 @@ static void stop_pwm(void) {
 /* ---------------- HDMI ---------------- */
 extern unsigned frank_hdmi_audio_write(const uint32_t *frames, unsigned n) __attribute__((weak));
 extern void frank_video_set_dvi(bool dvi) __attribute__((weak));
+extern bool frank_hdmi_audio_rate(uint32_t hz) __attribute__((weak));
 extern bool frank_video_dvi_forced(void) __attribute__((weak));
 /* HDMI sound needs the HDMI picture: frank_video keeps its audio ring (the
  * frank_hdmi_audio_* functions) in VGA and composite builds too, and with
@@ -439,7 +440,10 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
 #ifdef FRANK_HAS_AUDIO_PWM
     case FRANK_AUDIO_PWM: ok = start_pwm(rate); break;
 #endif
-    case FRANK_AUDIO_HDMI: ok = hdmi_audio_out(); break;
+    case FRANK_AUDIO_HDMI:
+        /* the islands announce the rate the ring is fed at (32 / 44.1 / 48 kHz) */
+        ok = hdmi_audio_out() && frank_hdmi_audio_rate && frank_hdmi_audio_rate(rate);
+        break;
     default: break;
     }
     out_kind = ok ? (int)out : -1;

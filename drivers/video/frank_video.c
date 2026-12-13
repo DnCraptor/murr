@@ -1126,6 +1126,7 @@ static bool dvi_now, dvi_req, snap_on;
 static volatile bool snap_pending, pk_pending;
 static int avi_aspect;                                /* 0 none, 1 4:3, 2 16:9 */
 static uint32_t audio_hz = 44100, spl_fp, audio_acc;  /* samples a line, 16.16 */
+static uint32_t rate_code;   /* IEC 60958 bits 24-27 of audio_hz (build_packets: the line path stays in RAM) */
 static uint32_t iec_frame;                            /* the IEC 60958 block: 0..191 */
 static uint8_t audio_nib[32][3];
 static uint32_t video_core = ~0u;
@@ -1158,9 +1159,10 @@ static void build_packets(const frank_timing_t *tm) {
     hstx_packet_t p;
     hstx_packet_set_null(&p);
     packet_fixed(TL_PK_NULL, &p);
-    /* ACR: N by the rate (HDMI 7.2), CTS = f_TMDS x N / (128 fs) */
-    const uint32_t n = audio_hz == 32000 ? 4096 : audio_hz == 48000 ? 6144 : 6272;
-    hstx_packet_set_acr(&p, n, (uint32_t)((uint64_t)tm->pixel_hz * n / (128u * audio_hz)));
+    /* ACR: CTS = f_TMDS x N / (128 fs), whole (frank_hdmi_acr moves N) */
+    uint32_t n, cts;
+    frank_hdmi_acr(tm->pixel_hz, audio_hz, &n, &cts);
+    hstx_packet_set_acr(&p, n, cts);
     packet_fixed(TL_PK_ACR, &p);
     /* AVI: the row's VIC; 576p's 17 is 18 at 16:9 */
     uint8_t vic = tm->vic;
@@ -1180,6 +1182,7 @@ static void build_packets(const frank_timing_t *tm) {
     packet_fixed(TL_PK_VSI, &p);
     hstx_packet_set_audio_infoframe(&p, audio_hz, 2, 16);
     packet_fixed(TL_PK_AIF, &p);
+    rate_code = frank_iec_rate_code(audio_hz);
     spl_fp = (uint32_t)((uint64_t)audio_hz * frank_timing_h_total(tm) * 65536u / tm->pixel_hz);
     audio_acc = 0;   /* a new rate or row: the credit of the old one is void */
 }
@@ -1188,7 +1191,6 @@ static void build_packets(const frank_timing_t *tm) {
  * 60958 channel status (consumer, copy permitted, the rate, 16-bit words) */
 static void __not_in_flash_func(audio_packet)(uint8_t nib[32][3], bool vsync) {
     uint8_t hdr[4], sp[4][8];
-    const uint32_t rate_code = audio_hz == 48000 ? 0x02 : audio_hz == 32000 ? 0x03 : 0x00;
     uint32_t f = iec_frame;
     hdr[0] = 0x02;
     hdr[1] = 0x0F;   /* layout 0, four samples */
@@ -1488,8 +1490,8 @@ static const uint8_t *__not_in_flash_func(on_row)(uint32_t row) {
     return row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
 }
 
-/* hdmi_pio takes one frame at 11025 Hz and interpolates up to 44.1 kHz:
- * the mean of four of the ring's */
+/* hdmi_pio takes one frame a packet (a quarter of the rate) and interpolates
+ * up to four: the mean of four of the ring's */
 static uint32_t __not_in_flash_func(audio_src)(void) {
     int32_t l = 0, r = 0;
     for (int i = 0; i < 4; i++) {
@@ -1695,7 +1697,7 @@ uint32_t frank_video_stalled_lines(void) { return 0; }
 uint32_t frank_video_build_us(void) { return 0; }
 bool frank_hdmi_audio_rate(uint32_t hz) {
 #if FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
-    return hz == 44100;   /* hdmi_pio's one rate */
+    return hdmi_pio_set_audio_rate(hz);
 #else
     (void)hz;
     return false;   /* no sound over this output */

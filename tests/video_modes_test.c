@@ -255,7 +255,40 @@ int main(void) {
         t.h_sync = 96; t.h_bp = 8;
         CHECK(!frank_timing_check(&t, FRANK_VB_HSTX, 504), "a back porch under 10 holds no video preamble on HSTX");
     }
+    /* HDMI audio: every HDMI row at every clock and rate gets an ACR whose CTS
+     * is whole (the sink's rate is the pixel clock's, to the sample) and an N
+     * within HDMI 1.4 7.2's 128 fs / 1500 .. / 300 */
+    int acr_rows = 0, acr_moved = 0;
+    {
+        static const uint32_t rates[] = {32000, 44100, 48000};
+        for (int m = 0; m < FRANK_MODE_COUNT; m++)
+            for (int vb = FRANK_VB_HSTX; vb <= FRANK_VB_PIO; vb++)
+                for (unsigned c = 0; c < 4; c++) {
+                    frank_timing_t t;
+                    if (!frank_video_timing(m, vb, clocks[c], &t)) continue;
+                    for (int r = 0; r < 3; r++) {
+                        uint32_t n = 0, cts = 0;
+                        const uint64_t d = 128u * (uint64_t)rates[r];
+                        CHECK(frank_hdmi_acr(t.pixel_hz, rates[r], &n, &cts), "acr refused %lu", (unsigned long)rates[r]);
+                        CHECK((uint64_t)cts * d == (uint64_t)t.pixel_hz * n, "%s on %s at %u, %lu Hz: N %lu CTS %lu not exact",
+                              frank_mode_name(m), vb_name[vb], clocks[c], (unsigned long)rates[r], (unsigned long)n, (unsigned long)cts);
+                        CHECK(n * 1500u >= d && n * 300u <= d, "%s at %lu Hz: N %lu out of range", frank_mode_name(m),
+                              (unsigned long)rates[r], (unsigned long)n);
+                        acr_rows++;
+                        acr_moved += n != (rates[r] == 32000 ? 4096u : rates[r] == 44100 ? 6272u : 6144u);
+                    }
+                }
+        uint32_t n, cts;
+        CHECK(frank_hdmi_acr(25200000, 44100, &n, &cts) && n == 6272 && cts == 28000, "25.2 MHz 44.1: the table's 6272 / 28000");
+        CHECK(frank_hdmi_acr(25200000, 48000, &n, &cts) && n == 6144 && cts == 25200, "25.2 MHz 48: 6144 / 25200");
+        CHECK(frank_hdmi_acr(27000000, 32000, &n, &cts) && n == 4096 && cts == 27000, "27 MHz 32: 4096 / 27000");
+        CHECK(frank_hdmi_acr(33600000, 44100, &n, &cts) && n == 6279 && cts == 37375, "33.6 MHz 44.1: N moved to 6279 (got %lu / %lu)",
+              (unsigned long)n, (unsigned long)cts);
+        CHECK(!frank_hdmi_acr(25200000, 22050, &n, &cts), "22.05 kHz refused");
+        CHECK(frank_iec_rate_code(44100) == 0 && frank_iec_rate_code(48000) == 2 && frank_iec_rate_code(32000) == 3, "IEC codes");
+    }
     if (fails) { printf("%d failures\n", fails); return 1; }
-    printf("video_modes_test: %d rows at the four clocks, all checks passed\n", answered);
+    printf("video_modes_test: %d rows at the four clocks, %d HDMI row-rates (%d with N moved off the table's), all checks passed\n",
+           answered, acr_rows, acr_moved);
     return 0;
 }

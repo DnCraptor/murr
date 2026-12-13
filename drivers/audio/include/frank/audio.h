@@ -12,7 +12,8 @@
  *         video core, the I2S IRQ there breaks HDMI timing);
  *   PWM   the M2/Z0 audio pins through the RC filter: DMA paced by the PWM
  *         wrap feeds both channels' compare register, no IRQ per sample;
- *   HDMI  the HDMI audio ring of frank/video.h (link frank_video too).
+ *   HDMI  the HDMI audio ring of frank/video.h (link frank_video too), at
+ *         32000, 44100 or 48000 Hz (frank_hdmi_audio_rate): another rate fails.
  * AUTO picks HDMI-less analog: on the M2 and Z0 the I2S and PWM paths share
  * pins behind the audio mux, and a pin probe tells a DAC from the RC filter
  * (frank-dos); boards with one kind take it.

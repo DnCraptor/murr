@@ -119,6 +119,16 @@ socket from a part that answered its ID and failed the read-back (pico-amiga's r
 against yellow). The module "on 19" turned out an RP2350A (red, so 19 was its first
 probe all along) with a bad joint on its chip: resoldered, it runs (the owner,
 2026-12-12). The LUT itself on M1 is not seen (VGA there).
+**Phase 4 (2026-12-13), the code, awaiting the bench:** `frank_hdmi_audio_rate(32000 | 44100 |
+48000)` on all three HDMI back-ends, `hdmi_pio` included (its ACR, InfoFrame and credit a line
+were 44.1 constants; the new ones are taken at the next blanking); `frank_audio_init(FRANK_AUDIO_HDMI,
+rate)` passes the rate on (another rate fails, where it used to play at 44.1 unannounced);
+`frank_hdmi_acr()` picks N and CTS for all of them: the recommended N, or the nearest that makes
+CTS whole within 128 fs / 1500 .. / 300 (the only row that needs it: 33.6 MHz, 800x600 on the LUT
+at 504, 44.1 kHz: CTS 37333.33 truncated was 9 ppm fast, N 6279 / CTS 37375 is exact; the host
+test holds all 249 row-rates exact); the IEC 60958 channel status on HSTX and `hdmi_pio` as the
+LUT sends it (bits 2, 24-27 the rate, 33; HSTX's said 44.1 at every rate). The test card:
+`~C rate R~`, the rate on the strip, `~C hz S~` over S seconds with the starved frames of the run.
 Not yet: M1's HDMI on the LUT, 540 on the LUT, the 1-page setting measured against `hdmi_pio`
 on a board (phase 8); the 630 MHz twins
 (no such clock in the SDK's rules, deferred); the existing examples' captured frames on
@@ -844,14 +854,14 @@ colours, plus stall and IRQ-time counters. It gains what the two projects have.
   `frank_audio` with `FRANK_AUDIO_HDMI` (`frank_audio_ring_mem`, 1024 frames, shared
   with the I2S / PWM output: one plays at a time). Sound only with the HDMI picture
   (934e6f8); none on murm.
-- **The rate:** today the API is 44.1 kHz fixed (`frank_video.c` calls
-  `psxv_set_audio_sample_rate(44100)`). New: `frank_hdmi_audio_rate(32000 | 44100 |
-  48000)` on every HDMI backend, 44.1 when not called:
-  - the ACR N/CTS from the mode's pixel clock: `psx_video` has `get_acr_params()` for
-    32, 44.1, 48 kHz already; the LUT backend needs the same; `hdmi_pio` keeps its
-    11025 Hz source, so there the ring is averaged 16:3 / 4:1 / 4.35:1 instead of 4:1;
-  - the audio InfoFrame and the IEC 60958 channel status carry the rate (pico-amiga
-    `hdmi_audio.c` sends 48 kHz, status rate code 0x02).
+- **The rate:** `frank_hdmi_audio_rate(32000 | 44100 | 48000)` on every HDMI backend,
+  44.1 when not called, `frank_audio_init(FRANK_AUDIO_HDMI, rate)` calls it:
+  - the ACR N/CTS from the mode's pixel clock by `frank_hdmi_acr()` (pure C, host-tested):
+    a fixed CTS must be whole or the sink plays the ring fast or slow, so N moves off the
+    recommended value where CTS would not be; `hdmi_pio` keeps its one-frame source,
+    the mean of four of the ring's at every rate (a packet is four frames);
+  - the audio InfoFrame and the IEC 60958 channel status carry the rate (bits 24-27:
+    0 for 44.1, 2 for 48, 3 for 32; pico-amiga sends 48 kHz).
 - **The islands** are built by the backend in every line's hsync:
   - 44 characters: preamble, guard band, a 32-character packet, guard band;
   - every active line also gets a 10-character video preamble and guard band;
