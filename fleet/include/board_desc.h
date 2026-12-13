@@ -2,7 +2,7 @@
  * FRANK universal test firmware
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
- * https://github.com/rh1tech/frank-sdk (from frank-test)
+ * https://github.com/rh1tech/murr (from frank-test)
  * SPDX-License-Identifier: MIT
  */
 
