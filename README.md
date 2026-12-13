@@ -3,10 +3,10 @@
 Inside the tree it is still called frank-sdk: the submodule path, CMake, the C API, the
 MCP servers and the docs all keep that name.
 
-The common base of RP2040/RP2350 firmware for FRANK, Murmulator, Olimex, Waveshare,
-Adafruit and other boards: board definitions, the platform (clocks, PSRAM, heap, console,
-reboot and hang recovery), drivers, examples, the fleet's hard-won lessons, and MCP servers that build, flash and check firmware on the
-bench.
+The common base of RP2040/RP2350 firmware for FRANK, Murmulator, Olimex, Waveshare, Adafruit
+and other boards: board definitions, the platform (clocks, PSRAM, heap, console, reboot and
+hang recovery), drivers, examples, the fleet's hard-won lessons, and MCP servers that build,
+flash and check firmware on the bench.
 
 | Target | Board | Video | Sound | Input |
 |---|---|---|---|---|
