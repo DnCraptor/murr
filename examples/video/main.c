@@ -314,8 +314,15 @@ static void cmd_scale(const char *a) {
  * fb stays the 8-bit source; for the other formats it is converted once a
  * frame (the main loop) into fb4 (two pixels a byte) or fb16 (RGB444 or
  * BGR555), and the callback hands those lines out. */
-static uint8_t fb4[FRANK_VIDEO_H][FRANK_VIDEO_W / 2] __attribute__((aligned(4)));
-static uint16_t fb16[FRANK_VIDEO_H][FRANK_VIDEO_W] __attribute__((aligned(4)));
+/* RP2040: no back-end takes lines (frank_video_formats() is 0, fmt refuses),
+ * and the two buffers (187 KB) would not fit beside fb: a row each */
+#if PICO_RP2040
+#define FMT_H 1
+#else
+#define FMT_H FRANK_VIDEO_H
+#endif
+static uint8_t fb4[FMT_H][FRANK_VIDEO_W / 2] __attribute__((aligned(4)));
+static uint16_t fb16[FMT_H][FRANK_VIDEO_W] __attribute__((aligned(4)));
 static uint16_t pal4_12[16];   /* PAL4: the bars and 8 greys */
 
 static uint16_t rgb444_of(int i) {
@@ -333,6 +340,7 @@ static uint8_t pal4_index(uint8_t i) {
 }
 
 static void convert_frame(void) {
+    if (FMT_H < FRANK_VIDEO_H) return;   /* (RP2040: never asked for) */
     switch (fmt) {
     case FMT_PAL4:
         for (int y = 0; y < FRANK_VIDEO_H; y++)
@@ -353,7 +361,7 @@ static void convert_frame(void) {
 }
 
 static void __not_in_flash_func(line_cb)(uint32_t r, uint32_t sub, frank_line_t *o) {
-    if (r >= FRANK_VIDEO_H) {
+    if (r >= FMT_H) {
         o->px = NULL;
         return;
     }
