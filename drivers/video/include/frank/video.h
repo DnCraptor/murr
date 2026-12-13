@@ -54,7 +54,9 @@ extern "C" {
  * (frank_video_set_pairs). Every colour on both HDMI back-ends (on PIO each
  * entry's pair is sent DC-balanced, its values moved a step or two where
  * they must). frank-dos's VGA renderers: text cells, EGA's 640 pixels and
- * doubled 320-pixel modes in one table. HDMI only. */
+ * doubled 320-pixel modes in one table. HDMI only, and only in a firmware
+ * built with FRANK_VIDEO_PAIRS=1 (its target's compile definitions): it costs
+ * 2 KB of SRAM on HSTX, 4 KB on PIO. */
 #define FRANK_VIDEO_PAIRS_W 320
 #define FRANK_VIDEO_PAIRS_H 480
 

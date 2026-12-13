@@ -55,6 +55,12 @@
 #include "../pio_video_compat.h"
 #include "../hdmi_lane_order.h"
 
+/* FRANK_VIDEO_PAIRS=1 (frank-dos): the pairs mode (hdmi_pio_set_pairs); off, its
+ * 4 KB table and code are left out */
+#ifndef FRANK_VIDEO_PAIRS
+#define FRANK_VIDEO_PAIRS 0
+#endif
+
 #if !FRANK_TMDS_SIDESET
 #error "hdmi_pio: explicit TMDS mapping requires six contiguous data pins; use HSTX or murm"
 #endif
@@ -140,8 +146,10 @@ static volatile int stage_pending;
 static bool hires;
 static bool pairs;
 static uint64_t stage_hi[16];
+#if FRANK_VIDEO_PAIRS
 /* the pairs mode: an entry's two pixels, staged by the firmware */
 static uint64_t stage_pr[256][2];
+#endif
 static uint16_t bal_sym[256]; /* 8-bit level -> the nearest DC-balanced data symbol */
 static uint16_t hi_rows[4][ROW_PIXELS] __attribute__((aligned(4)));
 
@@ -339,6 +347,7 @@ static void make_balanced(void) {
     }
 }
 
+#if FRANK_VIDEO_PAIRS
 /* the pairs mode's table: the staged entries as they are */
 static void __not_in_flash_func(set_pr)(void) {
     for (int i = 0; i < 256; i++) {
@@ -347,6 +356,7 @@ static void __not_in_flash_func(set_pr)(void) {
         c[1] = stage_pr[i][1];
     }
 }
+#endif
 
 /* the hi-res palette: entry a << 4 | b, the two pixels side by side */
 static void __not_in_flash_func(set_pairs)(void) {
@@ -372,7 +382,9 @@ static void set_mode_want(int m) {
     while (hires_want >= 0) tight_loop_contents();   /* (a frame at most) */
 }
 void hdmi_pio_set_hires(bool on) { set_mode_want(on ? 1 : 0); }
+#if FRANK_VIDEO_PAIRS
 void hdmi_pio_set_pairs(bool on) { set_mode_want(on ? 2 : 0); }
+#endif
 
 /* 640 8-bit pixels to 320 indices of pairs (the first 16 colours) */
 static void __not_in_flash_func(convert_row_hires)(uint16_t *dst, const uint8_t *src) {
@@ -503,9 +515,12 @@ static void __not_in_flash_func(dma_irq)(void) {
             stage_pending = 1;
         }
         if (stage_pending) { /* the palette staged by core 0 */
+#if FRANK_VIDEO_PAIRS
             if (pairs)
                 set_pr();
-            else if (hires)
+            else
+#endif
+            if (hires)
                 set_pairs();
             else
                 for (int i = 0; i < 256; i++) set_pal_entry(i, stage[i]);
@@ -545,6 +560,7 @@ void hdmi_pio_load_palette(const uint8_t *rgb, int stride) {
     }
 }
 
+#if FRANK_VIDEO_PAIRS
 /* ---- the pairs mode's entries (frank-dos's HDMI driver) ---- */
 
 /* TMDS symbols as the PicoDVI table has them: bit 8 set for XOR, bit 9 for
@@ -627,6 +643,7 @@ void hdmi_pio_load_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride)
         stage_pr[i][1] = ser3(bb, gb, rb);
     }
 }
+#endif
 
 void hdmi_pio_show_palette(void) {
     __dmb();
@@ -657,10 +674,10 @@ static void make_tables(void) {
     make_balanced();
     for (int i = 0; i < 16; i++) stage_hi[i] = ser3(bal_sym[0], bal_sym[0], bal_sym[0]);
     for (int i = 0; i < 256; i++) stage[i] = ser3(tmds_table[0], tmds_table[0], tmds_table[0]);   /* (black: a switch to 320x240 before any palette) */
-    for (int i = 0; i < 256; i++) stage_pr[i][0] = stage_pr[i][1] = 0;
-    for (int i = 0; i < 256; i++) set_pal_entry(i, ser3(tmds_table[0], tmds_table[0], tmds_table[0]));
     if (hires)
         set_pairs();
+    else
+        for (int i = 0; i < 256; i++) set_pal_entry(i, ser3(tmds_table[0], tmds_table[0], tmds_table[0]));
     for (int vs = 0; vs < 2; vs++) {
         uint32_t v = vs ? 0 : 2; /* VSYNC level (low when asserted) */
         set_hdmi_entry(E_BLANK + vs, ser3(ctl_sym[v | 1], ctl_sym[0], ctl_sym[0]));

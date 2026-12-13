@@ -66,6 +66,11 @@ static const uint8_t *fb_ptr;
 static int mode_w = FRANK_VIDEO_W, mode_h = FRANK_VIDEO_H;
 static bool hires;   /* 640x480: a source pixel per output pixel */
 static bool pairs;   /* 320x480: an index per two output pixels (frank_video_set_pairs) */
+/* FRANK_VIDEO_PAIRS=1 (frank-dos): the pairs mode on the HDMI back-ends; off,
+ * a firmware keeps its SRAM (2 KB on HSTX, 4 KB on PIO) and the mode is refused */
+#ifndef FRANK_VIDEO_PAIRS
+#define FRANK_VIDEO_PAIRS 0
+#endif
 
 static const uint8_t *__not_in_flash_func(fb_row)(uint32_t y) { return fb_ptr + y * mode_w; }
 
@@ -330,17 +335,19 @@ static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK
  * HSTX board when the build asks (cmake -DFRANK_HDMI_BACKEND=pio) */
 #elif FRANK_VIDEO_HDMI_BACKEND_HSTX && !FRANK_VIDEO_USE_PIO
 /* ================= HSTX: psx_video, 320 BGR555 pixels doubled ================= */
-#define FRANK_VIDEO_HAS_PAIRS 1
 #include "hstx_data_island_queue.h"
 #include "psx_video.h"
 
 static uint16_t pal16[256];
 static uint16_t pal16_next[256];
 static volatile bool pal_pending;
+#if FRANK_VIDEO_PAIRS
+#define FRANK_VIDEO_HAS_PAIRS 1
 /* the pairs mode: an entry's two pixels in one word (first in the low half) */
 static uint32_t pair32[256];
 static uint32_t pair32_next[256];
 static volatile bool pair_pending;
+#endif
 /* the HSTX DMA reads a line one to two lines after its callback: four slots,
  * wide enough for the hi-res mode's native lines */
 /* FRANK_VIDEO_NO_HIRES=1: a firmware that never asks for 640x480 keeps the
@@ -377,7 +384,7 @@ static void __not_in_flash_func(on_line_hires)(uint32_t out_line, psxv_line_t *l
 }
 #endif
 
-#if !FRANK_VIDEO_NO_HIRES
+#if !FRANK_VIDEO_NO_HIRES && FRANK_VIDEO_PAIRS
 /* 320x480 pairs: a row of indices, two output pixels each */
 static void __not_in_flash_func(on_line_pairs)(uint32_t out_line, psxv_line_t *line) {
     const uint8_t *src = row_fn && out_line < FRANK_VIDEO_PAIRS_H ? row_fn(out_line) : NULL;
@@ -401,10 +408,12 @@ static void __not_in_flash_func(on_line_pairs)(uint32_t out_line, psxv_line_t *l
 
 static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line) {
 #if !FRANK_VIDEO_NO_HIRES
+#if FRANK_VIDEO_PAIRS
     if (pairs) {
         on_line_pairs(out_line, line);
         return;
     }
+#endif
     if (hires) {
         on_line_hires(out_line, line);
         return;
@@ -458,10 +467,12 @@ static void __not_in_flash_func(on_vsync)(void) {
         for (int i = 0; i < 256; i++) ((volatile uint16_t *)pal16)[i] = pal16_next[i];
         pal_pending = false;
     }
+#if FRANK_VIDEO_PAIRS
     if (pair_pending) {
         for (int i = 0; i < 256; i++) ((volatile uint32_t *)pair32)[i] = pair32_next[i];
         pair_pending = false;
     }
+#endif
     if (vsync_fn) vsync_fn();
 }
 
@@ -502,6 +513,7 @@ void frank_video_set_palette(const uint8_t *rgb, int stride) {
     pal_pending = true;
 }
 
+#if FRANK_VIDEO_PAIRS
 void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride) {
     /* never waits (it may be called in an interrupt on the video core, where
      * the vblank that takes a pending table cannot run): a newer table
@@ -514,6 +526,7 @@ void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int strid
     }
     pair_pending = true;
 }
+#endif
 
 void frank_video_set_dvi(bool dvi) { psxv_set_dvi_mode(dvi || FRANK_VIDEO_DVI || dvi_forced); }
 void frank_video_start(void) { psxv_start(); }
@@ -522,12 +535,11 @@ const char *frank_video_backend(void) { return "hstx"; }
 static bool backend_mode(int w, int h) {
     return (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) ||
            (!FRANK_VIDEO_NO_HIRES && w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) ||
-           (!FRANK_VIDEO_NO_HIRES && w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H);
+           (!FRANK_VIDEO_NO_HIRES && FRANK_VIDEO_PAIRS && w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H);
 }
 
 #elif FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
 /* ================= PIO: hdmi_pio, 320 8-bit pixels doubled ================= */
-#define FRANK_VIDEO_HAS_PAIRS 1
 #include "hdmi_pio.h"
 
 static const uint8_t *__not_in_flash_func(on_row)(uint32_t row) {
@@ -574,10 +586,13 @@ void frank_video_set_palette(const uint8_t *rgb, int stride) {
     hdmi_pio_show_palette();
 }
 
+#if FRANK_VIDEO_PAIRS
+#define FRANK_VIDEO_HAS_PAIRS 1
 void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride) {
     hdmi_pio_load_pairs(rgb_a, rgb_b, stride);   /* (never waits) */
     hdmi_pio_show_palette();
 }
+#endif
 
 void frank_video_set_dvi(bool dvi) { hdmi_pio_set_dvi(dvi || FRANK_VIDEO_DVI || dvi_forced); }
 void frank_video_start(void) { psxv_start(); }
@@ -586,7 +601,9 @@ const char *frank_video_backend(void) { return "pio"; }
 static bool backend_mode(int w, int h) {
     if (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) return hdmi_pio_set_hires(false), true;
     if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return hdmi_pio_set_hires(true), true;
+#if FRANK_VIDEO_PAIRS
     if (w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H) return hdmi_pio_set_pairs(true), true;
+#endif
     return false;
 }
 
@@ -595,7 +612,8 @@ static bool backend_mode(int w, int h) {
 #endif
 
 #ifndef FRANK_VIDEO_HAS_PAIRS
-/* VGA, composite, murm: no pairs mode (frank_video_set_mode refuses it) */
+/* VGA, composite, murm, or FRANK_VIDEO_PAIRS off: no pairs mode
+ * (frank_video_set_mode refuses it) */
 void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride) {
     (void)rgb_a, (void)rgb_b, (void)stride;
 }
