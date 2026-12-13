@@ -1,4 +1,4 @@
-# MURR
+# MURR (RP2040/RP2350 SDK)
 
 Inside the tree it is still called frank-sdk: the submodule path, CMake, the C API, the
 MCP servers and the docs all keep that name.
@@ -68,6 +68,45 @@ cd mcp && python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 | `frank_storage` | `frank/storage.h`, `frank/launch.h` | microSD over SPI or SDIO, FatFs R0.15; a USB stick as volume `1:` (`FRANK_USB_MSC`); launching UF2 firmware from the card (`LAUNCHER_KB`) |
 | `frank_input` | `frank/input.h` | USB host (native or PIO-USB), PS/2, NES pads |
 | `frank_link` | `frank/link.h` | the Next's master-slave link |
+
+## Credits
+
+SDK and USB
+- **Raspberry Pi Ltd**: the [Pico SDK](https://github.com/raspberrypi/pico-sdk),
+  and the linker script `ld/memmap_frank.ld` is built on its `memmap_default.ld`
+- **Ha Thach and the TinyUSB contributors**: [TinyUSB](https://github.com/hathach/tinyusb)
+  0.21.0, as pico-speccy vendors it with its patches
+- **sekigon-gonnoc**: [Pico-PIO-USB](https://github.com/sekigon-gonnoc/Pico-PIO-USB)
+- **Ryan Wendland**: the XInput host driver, from [usb64](https://github.com/Ryzee119/usb64)
+- **Fruit-Bat**: the HID report descriptor parser (`hid_ri`, `hid_rip`)
+
+Video
+- **fliperama86**: pico_hdmi, the base of the HSTX HDMI driver
+- **Miroslav Nemecek (Panda38)**: DispHSTX from
+  [PicoLibSDK](https://github.com/Panda381/PicoLibSDK), VGA over the HSTX
+- **DnCraptor**: [murm386](https://github.com/DnCraptor/murm386)'s plain DVI over
+  PIO (`drivers/video/murm`), and the DVI approach in the other HDMI drivers
+- **The Murmulator project**: vga-nextgen, the design of the PIO VGA driver; the PS/2
+  keyboard library's scan code tables
+
+Storage and memory
+- **ChaN**: [FatFs](http://elm-chan.org/fsw/ff/) R0.15
+- **Rabbit Hole Computing**: SDIO_RP2350, the SDIO card driver
+- **Elehobica**: the SPI SD card driver
+- **Doug Lea**: dlmalloc 2.8.6
+- **xrip**: flash-config from pico-386 (the flash timing and the Quad Enable write);
+  with DnCraptor, pico-launcher's way of launching a UF2 from the card
+
+Input
+- **shuichitakano and fhoedemakers**: the NES/SNES pad driver, from
+  [pico-infonesPlus](https://github.com/fhoedemakers/pico-infonesPlus)
+
+MURR
+- **Mikhail Matveev** ([rh1.tech](https://rh1.tech), xtreme@rh1.tech): the SDK, the
+  board files and the fleet table, the platform, the drivers' integration, the examples
+  and the MCP servers; merged from the FRANK firmware (frank-dos, frank-ecat,
+  frank-quake2, frank-diablo, frank-blood, frank-duke3d, frank-war2, frank-test and
+  others). [docs/provenance.md](docs/provenance.md) says where each file came from.
 
 ## Licence
 
