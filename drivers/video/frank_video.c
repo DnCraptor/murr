@@ -100,7 +100,7 @@ static void window_whole(frank_window_t *w) {
     memset(w, 0, sizeof *w);
     w->w = (int16_t)cur_timing.h_active;
     w->h = (int16_t)cur_timing.v_active;
-    w->yscale = 2;
+    w->yscale = (uint8_t)(w->h > 240 ? 2 : 1);   /* 240 lines (TV, TFT): a row each */
 }
 
 /* the single-mode back-ends: their one row from the catalogue, so that
@@ -121,8 +121,13 @@ static unsigned __attribute__((unused)) sys_mhz(void) { return (clock_get_hz(clk
     (!FRANK_VIDEO_HDMI_MURM &&                                                                    \
      ((FRANK_VIDEO_HDMI_BACKEND_HSTX && !FRANK_VIDEO_USE_PIO && !FRANK_VIDEO_HDMI_LUT) || FRANK_VIDEO_HDMI_LUT))
 #define FRANK_VIDEO_LINES                                                                         \
-    ((FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN) ||                                             \
-     (!FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && FRANK_VIDEO_HDMI_LINES))
+    ((FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN) || FRANK_VIDEO_OUT_TFT ||                      \
+     (!FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV && FRANK_VIDEO_HDMI_LINES))
+/* hdmi_pio is this build's output (a board's HDMI back-end is in its header
+ * whatever FRANK_VIDEO_OUT is) */
+#define FRANK_VIDEO_HDMI_PIO_OUT                                                                  \
+    ((FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO) && !FRANK_VIDEO_OUT_VGA &&             \
+     !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV && !FRANK_VIDEO_OUT_TFT)
 #if FRANK_VIDEO_LINES
 /* ---- the line path's state, shared by those back-ends ---- */
 static frank_video_line_fn line_fn;
@@ -154,6 +159,27 @@ static void __not_in_flash_func(rows_as_lines)(uint32_t row, uint32_t sub, frank
     out->w = (uint16_t)mode_w;
     out->fmt = FRANK_PX_PAL8;
     out->xscale = hires ? 1 : 2;
+}
+#endif
+
+#if FRANK_VIDEO_OUT_COMPOSITE || FRANK_VIDEO_OUT_TV
+/* the TV outputs take lines too, PAL8 on the frame palette and 320 wide only
+ * (a palette per line or 12-bit colour would cost the encoder more than a
+ * line's time): the line callback's line is the row; any other is black */
+static frank_video_line_fn tv_line_fn;
+static const uint8_t *__not_in_flash_func(tv_row)(uint32_t row) {
+    if (tv_line_fn) {
+        frank_line_t l;
+        l.px = NULL;
+        l.pal = l.pal_odd = NULL;
+        l.w = 0;
+        l.fmt = FRANK_PX_PAL8;
+        l.xscale = 1;
+        l.flags = l.pal_n = 0;
+        tv_line_fn(row, 0, &l);
+        return l.fmt == FRANK_PX_PAL8 && l.w >= FRANK_VIDEO_W ? (const uint8_t *)l.px : NULL;
+    }
+    return row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
 }
 #endif
 
@@ -462,23 +488,15 @@ static bool backend_mode(int w, int h) {
 #include "graphics.h"
 static uint8_t pal_rgb[256 * 3];
 static bool pal_set, tv_pal, started;
-/* rows up to 480: 640x480 is interlaced, each field the half of them
- * (tv-software.c tv_hires) */
-static const uint8_t *__not_in_flash_func(on_row)(uint32_t row) {
-    return row_fn && row < FRANK_VIDEO_HIRES_H ? row_fn(row) : NULL;
-}
 static void apply_palette(void) {
     for (int i = 0; i < 256; i++)
         graphics_set_palette((uint8_t)i, (uint32_t)pal_rgb[i * 3] << 16 | (uint32_t)pal_rgb[i * 3 + 1] << 8 | pal_rgb[i * 3 + 2]);
 }
-/* the catalogue has no composite row: 320x240 in a 312 (PAL) or 262 (NTSC)
- * line field at the TV's rate, so that frame_lines() paces by the field */
+/* the catalogue's TV row: 320x240 in a 312 (PAL) or 262 (NTSC) line field
+ * at the TV's rate, so that frame_lines() paces by the field */
 static void tv_timing(void) {
-    memset(&cur_timing, 0, sizeof cur_timing);
-    cur_timing.h_active = FRANK_VIDEO_W;
-    cur_timing.v_active = FRANK_VIDEO_H;
-    cur_timing.v_bp = (uint16_t)((tv_pal ? 312 : 262) - FRANK_VIDEO_H);
-    cur_timing.hz = tv_pal ? 50 : 60;
+    cur_mode_id = tv_pal ? FRANK_MODE_TV_PAL : FRANK_MODE_TV_NTSC;
+    frank_video_timing(cur_mode_id, FRANK_VB_SOFTTV, sys_mhz(), &cur_timing);
     window_whole(&window);
 }
 #if PICO_RP2040
@@ -529,6 +547,306 @@ static bool backend_mode(int w, int h) {
     if (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) return tv_hires_want = false, true;
     if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return tv_hires_want = true, true;
     return false;
+}
+
+#elif FRANK_VIDEO_OUT_TV
+/* ================= TV: 15 kHz RGB, composite sync, on the VGA ladder (drivers/video/tv) ================= */
+/* pico-speccy's TV output: the frame palette (240 colours), 320x240 rows from
+ * the row callback, PAL or NTSC lines (frank_video_set_composite_pal before
+ * start). The catalogue's TV row of the standard, so that frame_lines() paces
+ * by the field. */
+#include "tv_rgb.h"
+#include "hardware/pio.h"
+static bool tv_pal = true, started;
+static void tv_timing(void) {
+    cur_mode_id = tv_pal ? FRANK_MODE_TV_PAL : FRANK_MODE_TV_NTSC;
+    frank_video_timing(cur_mode_id, FRANK_VB_TV, sys_mhz(), &cur_timing);
+    window_whole(&window);
+}
+static void cmd_video(const char *args) {
+    (void)args;
+    printf("video: tv %s, %lu fields, timer IRQ %lu us at most\n", tv_pal ? "PAL" : "NTSC",
+           (unsigned long)tv_rgb_fields, (unsigned long)tv_rgb_irq_max_us);
+    tv_rgb_irq_max_us = 0;
+}
+void frank_video_init(void) {
+    extern void frank_console_add(const char *name, void (*fn)(const char *), const char *help);
+    frank_console_add("video", cmd_video, "the TV counters: fields, the timer IRQ's time");
+    for (int i = 0; i < 240; i++) tv_rgb_set_palette((uint8_t)i, (uint8_t)i, (uint8_t)i, (uint8_t)i);
+    tv_rgb_set_row_source(tv_row);
+    tv_timing();
+}
+void frank_video_set_vsync_callback(void (*fn)(void)) { tv_rgb_set_vsync(fn); }
+void frank_video_set_palette(const uint8_t *rgb, int stride) {
+    for (int i = 0; i < 240; i++) {
+        const uint8_t *c = rgb + i * stride;
+        tv_rgb_set_palette((uint8_t)i, c[0], c[1], c[2]);
+    }
+}
+void frank_video_set_dvi(bool dvi) { (void)dvi; }
+void frank_video_set_composite_pal(bool pal) {
+    if (started) return;   /* the line count is the DMA ring's: fixed once running */
+    tv_pal = pal;
+    tv_timing();
+}
+void frank_video_start(void) {
+    /* the timer IRQ that fills the lines is bound to this core */
+    if (!tv_rgb_init(PIO_INSTANCE(FRANK_PIO_VIDEO), FRANK_VIDEO_VGA_BASE, tv_pal))
+        panic("MURR video: no TV on GPIO %d here", FRANK_VIDEO_VGA_BASE);
+    started = true;
+    tv_rgb_start();
+}
+uint32_t frank_video_frame_count(void) { return tv_rgb_fields; }
+const char *frank_video_backend(void) { return "tv"; }
+static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK_VIDEO_H; }
+
+#elif FRANK_VIDEO_OUT_TFT
+/* ================= TFT: ST7789 / ILI9341 over PIO SPI (drivers/video/tft) ================= */
+/* A panel takes a frame pushed, not scanned: frank_video_pump (the video
+ * core's loop, frank_video_run) opens the panel's window at the frame top,
+ * then builds each row (the window, the line callback, any of its formats,
+ * into 565) while the DMA sends the previous one. A frame of 320x240 at
+ * 16 bits is ~40 ms of SPI at 31 Mbit/s: ~25 frames a second, whatever the
+ * firmware runs at; frank_video_lines() counts the rows sent (and 8 for the
+ * frame's end: the catalogue row's 248). */
+#include "tft_spi.h"
+#include "hardware/pio.h"
+#define BE_VB FRANK_VB_TFT
+#ifndef FRANK_TFT_ILI9341
+#define FRANK_TFT_ILI9341 0
+#endif
+#ifndef FRANK_TFT_INVERT
+#define FRANK_TFT_INVERT 0
+#endif
+#define TFT_TAIL 8   /* lines a frame's end counts for */
+static void (*vsync_fn)(void);
+static uint8_t tft_madctl = FRANK_TFT_MADCTL_MV | FRANK_TFT_MADCTL_BGR;   /* pico-speccy's TFT_FLAGS */
+static bool tft_invert = FRANK_TFT_INVERT;
+static bool pal_dirty = true;
+static uint16_t pal565[256];
+static uint16_t row_buf[2][TFT_W];
+static uint16_t src565[TFT_W];
+static volatile uint32_t tft_lines, tft_frames;
+static uint32_t tft_y, tft_cur, tft_build_max;
+static bool tft_in_frame, tft_built;
+
+static void __not_in_flash_func(get_line)(uint32_t row, uint32_t sub, frank_line_t *out) {
+    if (line_fn) {
+        line_fn(row, sub, out);
+        return;
+    }
+    rows_as_lines(row, sub, out);
+    out->xscale = 1;   /* the panel is the common mode's 320 */
+}
+
+/* the frame top, on the video core: what the firmware asked for, the vsync */
+static void __not_in_flash_func(frame_top)(void) {
+    if (pal_pending) {
+        memcpy(pal12, pal12_next, sizeof pal12);
+        pal_pending = false;
+        pal_dirty = true;
+    }
+    if (pal_dirty) {
+        for (int i = 0; i < 256; i++) pal565[i] = tft_spi_565_444(pal12[i]);
+        pal_dirty = false;
+    }
+    if (win_pending) {
+        window = window_next;
+        win_pending = false;
+    }
+    if (vsync_fn) vsync_fn();
+}
+
+/* the source pixels [i0, i1) of a line into 565 */
+static void __not_in_flash_func(decode)(const frank_line_t *l, uint32_t i0, uint32_t i1, uint16_t *d) {
+    const uint16_t *lp = (const uint16_t *)l->pal;
+    switch (l->fmt) {
+    case FRANK_PX_PAL8: {
+        const uint8_t *s = (const uint8_t *)l->px;
+        if (lp)
+            for (uint32_t i = i0; i < i1; i++) *d++ = tft_spi_565_444(lp[s[i]]);
+        else
+            for (uint32_t i = i0; i < i1; i++) *d++ = pal565[s[i]];
+        break;
+    }
+    case FRANK_PX_PAL4: {
+        const uint8_t *s = (const uint8_t *)l->px;
+        for (uint32_t i = i0; i < i1; i++) {
+            const uint32_t n = i & 1 ? s[i >> 1] & 15 : s[i >> 1] >> 4;
+            *d++ = lp ? tft_spi_565_444(lp[n]) : pal565[n];
+        }
+        break;
+    }
+    case FRANK_PX_RGB444: {
+        const uint16_t *s = (const uint16_t *)l->px;
+        for (uint32_t i = i0; i < i1; i++) *d++ = tft_spi_565_444(s[i]);
+        break;
+    }
+    case FRANK_PX_RGB555: {   /* BGR555: R in bits 4:0 */
+        const uint16_t *s = (const uint16_t *)l->px;
+        for (uint32_t i = i0; i < i1; i++) {
+            const uint32_t v = s[i], r = v & 31, g = v >> 5 & 31, b = v >> 10 & 31;
+            *d++ = tft_spi_565_888(r << 3 | r >> 2, g << 3 | g >> 2, b << 3 | b >> 2);
+        }
+        break;
+    }
+    case FRANK_PX_XRGB8888: {
+        const uint32_t *s = (const uint32_t *)l->px;
+        for (uint32_t i = i0; i < i1; i++) *d++ = tft_spi_565_888(s[i] >> 16 & 255, s[i] >> 8 & 255, s[i] & 255);
+        break;
+    }
+    default:
+        for (uint32_t i = i0; i < i1; i++) *d++ = 0;
+        break;
+    }
+}
+
+/* output line y of the frame into d: the border, the window's picture */
+static void __not_in_flash_func(build_row)(uint32_t y, uint16_t *d) {
+    const frank_window_t *w = &window;
+    const uint16_t border = tft_spi_565_444(w->border);
+    const int32_t r = (int32_t)y - w->y;
+    const uint32_t ys = w->yscale ? w->yscale : 1;
+    int32_t x0 = w->x < 0 ? 0 : w->x, x1 = w->x + w->w;
+    if (x1 > TFT_W) x1 = TFT_W;
+    frank_line_t l = {0};
+    if (r >= 0 && r < w->h && x1 > x0) get_line((uint32_t)(w->src_y + r / (int32_t)ys), (uint32_t)r % ys, &l);
+    if (!l.px || !l.w) {
+        for (uint32_t x = 0; x < TFT_W; x++) d[x] = border;
+        return;
+    }
+    for (int32_t x = 0; x < x0; x++) d[x] = border;
+    for (int32_t x = x1; x < TFT_W; x++) d[x] = border;
+    /* output column p (from src_x) shows source pixel p * num / den */
+    const uint32_t num = l.xscale == FRANK_XSCALE_3_2 ? 2 : 1;
+    const uint32_t den = l.xscale == FRANK_XSCALE_3_2 ? 3 : l.xscale ? l.xscale : 1;
+    const uint32_t p0 = (uint32_t)(w->src_x + (x0 - w->x)), n = (uint32_t)(x1 - x0);
+    const uint32_t i0 = p0 * num / den;
+    uint32_t i1 = (p0 + n - 1) * num / den + 1;
+    if (i0 >= l.w) {
+        for (int32_t x = x0; x < x1; x++) d[x] = border;
+        return;
+    }
+    if (i1 > l.w) i1 = l.w;
+    decode(&l, i0, i1, src565);
+    const uint32_t last = i1 - i0 - 1;
+    uint32_t i = 0, acc = p0 * num % den;
+    for (uint32_t k = 0; k < n; k++) {
+        d[x0 + k] = i <= last ? src565[i] : border;
+        acc += num;
+        while (acc >= den) {
+            acc -= den;
+            i++;
+        }
+    }
+}
+
+/* the video core's loop: one step of the push, true when it did work */
+static bool __not_in_flash_func(tft_pump)(void) {
+    if (!started) return false;
+    if (!tft_in_frame) {
+        frame_top();
+        tft_spi_frame_begin();
+        tft_in_frame = true;
+        tft_y = 0;
+        tft_built = false;
+    }
+    if (tft_y < TFT_H && !tft_built) {
+        const uint32_t t0 = timer_hw->timerawl;
+        build_row(tft_y, row_buf[tft_cur]);
+        const uint32_t dt = timer_hw->timerawl - t0;
+        if (dt > tft_build_max) tft_build_max = dt;
+        tft_built = true;
+        return true;
+    }
+    if (tft_spi_busy()) return false;
+    if (tft_y == TFT_H) {   /* the last row sent */
+        tft_spi_frame_end();
+        tft_in_frame = false;
+        tft_frames++;
+        tft_lines += TFT_TAIL;
+        return true;
+    }
+    tft_spi_row(row_buf[tft_cur], TFT_W);
+    tft_cur ^= 1;
+    tft_built = false;
+    tft_y++;
+    tft_lines++;
+    return true;
+}
+
+static void cmd_video(const char *args) {
+    (void)args;
+    printf("video: tft %s%s, %lu frames, a row built in %lu us at most\n", FRANK_TFT_ILI9341 ? "ili9341" : "st7789",
+           tft_invert ? " inverted" : "", (unsigned long)tft_frames, (unsigned long)tft_build_max);
+    tft_build_max = 0;
+}
+
+void frank_video_init(void) {
+    extern void frank_console_add(const char *name, void (*fn)(const char *), const char *help);
+    frank_console_add("video", cmd_video, "the TFT counters: frames, the row builder's time");
+    cur_mode_id = FRANK_MODE_TFT_320x240;
+    frank_video_timing(cur_mode_id, BE_VB, sys_mhz(), &cur_timing);
+    base_timing = cur_timing;
+    window_whole(&window);
+    static const tft_pins_t pins = {FRANK_VIDEO_TFT_CS, FRANK_VIDEO_TFT_RST, FRANK_VIDEO_TFT_LED,
+                                    FRANK_VIDEO_TFT_DC, FRANK_VIDEO_TFT_DATA, FRANK_VIDEO_TFT_CLK};
+    if (!tft_spi_init(PIO_INSTANCE(FRANK_PIO_VIDEO), &pins, FRANK_TFT_ILI9341, tft_madctl, tft_invert))
+        panic("MURR video: no TFT here");
+}
+
+void frank_video_tft_brightness(int level) { tft_spi_brightness(level); }
+void frank_video_tft_panel(uint8_t madctl, bool invert) {
+    tft_madctl = madctl;
+    tft_invert = invert;
+}
+
+void frank_video_set_vsync_callback(void (*fn)(void)) { vsync_fn = fn; }
+
+void frank_video_set_palette(const uint8_t *rgb, int stride) {
+    const absolute_time_t until = make_timeout_time_ms(100);   /* a stopped output must not hang the caller */
+    while (pal_pending && !time_reached(until)) tight_loop_contents();
+    for (int i = 0; i < 256; i++) {
+        const uint8_t *c = rgb + i * stride;
+        pal12_next[i] = (uint16_t)((c[0] >> 4) << 8 | (c[1] >> 4) << 4 | (c[2] >> 4));   /* 0x0RGB */
+    }
+    if (!started) {
+        memcpy(pal12, pal12_next, sizeof pal12);
+        pal_dirty = true;
+        return;
+    }
+    pal_pending = true;
+}
+
+void frank_video_set_dvi(bool dvi) { (void)dvi; }
+void frank_video_start(void) { started = true; }   /* the push runs in frank_video_pump */
+uint32_t frank_video_frame_count(void) { return tft_frames; }
+const char *frank_video_backend(void) { return "tft"; }
+static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK_VIDEO_H; }
+
+/* ---- the catalogue on the TFT: its one row ---- */
+static bool be_set_timing(const frank_timing_t *m) { return m->h_active == TFT_W && m->v_active == TFT_H; }
+static bool be_builder(void) { return true; }
+static void be_engage(void) {}
+static void be_window_applied(void) {}   /* the builder reads the window each row */
+static void be_set_aspect(bool wide) { (void)wide; }
+static bool be_audio_rate(uint32_t hz) {
+    (void)hz;
+    return false;
+}
+static uint32_t __not_in_flash_func(be_lines)(void) { return tft_lines; }
+static uint32_t be_late(void) { return 0; }
+static uint32_t be_stalls(void) { return 0; }
+static uint32_t be_build_us(void) { return tft_build_max; }
+static uint32_t be_formats(void) {
+    return 1u << FRANK_PX_PAL8 | 1u << FRANK_PX_PAL4 | 1u << FRANK_PX_RGB444 | 1u << FRANK_PX_RGB555 |
+           1u << FRANK_PX_XRGB8888;
+}
+static bool __not_in_flash_func(be_pump)(void) { return tft_pump(); }
+static bool be_snap(bool on) { return !on; }
+static void *be_spare(uint32_t size) {
+    (void)size;
+    return NULL;
 }
 
 #elif FRANK_VIDEO_HDMI_MURM
@@ -1801,17 +2119,41 @@ int frank_video_vb(void) { return BE_VB; }
 #else
 /* ---- the catalogue on the single-mode back-ends: their one mode, no lines ---- */
 int frank_video_vb(void) {
-#if FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
+#if FRANK_VIDEO_HDMI_PIO_OUT
     return FRANK_VB_PIO;
 #elif FRANK_VIDEO_OUT_COMPOSITE
     return FRANK_VB_SOFTTV;
+#elif FRANK_VIDEO_OUT_TV
+    return FRANK_VB_TV;
 #elif FRANK_VIDEO_OUT_VGA
     return FRANK_VB_VGA_HSTX;   /* DispHSTX: its one mode */
 #else
     return FRANK_VB_PIO;   /* murm: hdmi_pio's scheme, DVI only */
 #endif
 }
+#if FRANK_VIDEO_OUT_COMPOSITE || FRANK_VIDEO_OUT_TV
+/* their two rows: the standard, before start */
+bool frank_video_select_mode(int m) {
+    if (m != FRANK_MODE_TV_PAL && m != FRANK_MODE_TV_NTSC) return false;
+    if (m != cur_mode_id) frank_video_set_composite_pal(m == FRANK_MODE_TV_PAL);
+    return m == cur_mode_id;
+}
+uint32_t frank_video_formats(void) { return 1u << FRANK_PX_PAL8; }
+bool frank_video_set_line_callback(frank_video_line_fn fn) {
+    tv_line_fn = fn;
+#if FRANK_VIDEO_OUT_COMPOSITE
+    graphics_set_row_callback(fn || row_fn ? tv_row : NULL);
+#endif
+    return true;
+}
+#else
 bool frank_video_select_mode(int m) { return m == FRANK_MODE_640x480_60; }
+uint32_t frank_video_formats(void) { return 0; }
+bool frank_video_set_line_callback(frank_video_line_fn fn) {
+    (void)fn;
+    return false;
+}
+#endif
 bool frank_video_set_timing(const frank_timing_t *t) {
     (void)t;
     return false;
@@ -1819,17 +2161,12 @@ bool frank_video_set_timing(const frank_timing_t *t) {
 void frank_video_fit_frame(uint32_t frame_ns) { fit_ns = frame_ns; }
 void frank_video_set_aspect_16_9(bool wide) { (void)wide; }
 void frank_video_set_window(const frank_window_t *w) { (void)w; }
-uint32_t frank_video_formats(void) { return 0; }
-bool frank_video_set_line_callback(frank_video_line_fn fn) {
-    (void)fn;
-    return false;
-}
 uint32_t frank_video_lines(void) { return frank_video_frame_count() * frank_video_frame_lines(); }
 uint32_t frank_video_late_lines(void) { return 0; }
 uint32_t frank_video_stalled_lines(void) { return 0; }
 uint32_t frank_video_build_us(void) { return 0; }
 bool frank_hdmi_audio_rate(uint32_t hz) {
-#if FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO
+#if FRANK_VIDEO_HDMI_PIO_OUT
     return hdmi_pio_set_audio_rate(hz);
 #else
     (void)hz;
@@ -1876,7 +2213,7 @@ int frank_video_height(void) { return mode_h; }
 void frank_video_set_row_callback(frank_video_row_fn fn) {
     row_fn = fn;
 #if FRANK_VIDEO_OUT_COMPOSITE
-    graphics_set_row_callback(fn ? on_row : NULL);
+    graphics_set_row_callback(fn || tv_line_fn ? tv_row : NULL);
 #endif
 }
 
@@ -1890,8 +2227,12 @@ void frank_video_set_framebuffer(const uint8_t *fb) {
 #endif
 }
 
-#if !FRANK_VIDEO_OUT_COMPOSITE
+#if !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV
 void frank_video_set_composite_pal(bool pal) { (void)pal; }
+#endif
+#if !FRANK_VIDEO_OUT_TFT
+void frank_video_tft_brightness(int level) { (void)level; }
+void frank_video_tft_panel(uint8_t madctl, bool invert) { (void)madctl, (void)invert; }
 #endif
 
 #if !(FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN)
@@ -1909,6 +2250,10 @@ int frank_video_output(void) {
     return FRANK_VIDEO_OUTPUT_VGA;
 #elif FRANK_VIDEO_OUT_COMPOSITE
     return FRANK_VIDEO_OUTPUT_COMPOSITE;
+#elif FRANK_VIDEO_OUT_TV
+    return FRANK_VIDEO_OUTPUT_TV;
+#elif FRANK_VIDEO_OUT_TFT
+    return FRANK_VIDEO_OUTPUT_TFT;
 #else
     return FRANK_VIDEO_OUTPUT_HDMI;
 #endif

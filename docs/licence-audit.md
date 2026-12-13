@@ -29,6 +29,9 @@ below.)
 | NES pad | pico-infonesPlus | GPL-3 | MIT | own → MIT |
 | VGA | pico-286 vga-nextgen (xrip) | MIT | MIT | MIT OK |
 | VGA `vga_scan`, `vga_pwm.h` (video-v2 phase 5) | vga-nextgen's design (MIT); pico-amiga `src/pico/video_vga.c`, pico-speccy `vga_pwm.h` / `vga_hstx.c` | MIT (vga-nextgen); GPL-3 (pico-amiga, pico-speccy) | MIT | own → MIT |
+| TV `drivers/video/tv/tv_rgb.c` (video-v2 phase 5) | pico-speccy `drivers/tv/tv.c` (the PIO programs, the DMA chain, the timing; the line loop rewritten) | GPL-3 (pico-speccy) | MIT | own → MIT |
+| TFT `drivers/video/tft/tft_spi.c` (video-v2 phase 5) | pico-speccy `drivers/st7789/st7789.c` (the command list, the backlight, the pixel orders; the push split into rows) | GPL-3 (pico-speccy) | MIT | own → MIT |
+| TFT `drivers/video/tft/tft_spi.pio` | pico-examples `st7789_lcd.pio` (Raspberry Pi), through pico-speccy | BSD-3 | BSD-3 | OK (its header kept) |
 | PS/2 unified driver | unknown | ? | GPL-2+ | own → MIT |
 | SDIO | SDIO_RP2350 (Rabbit Hole Computing) | MIT | MIT / GPL-3 wrapper | MIT OK (rewrap) |
 | SPI SD (`sdcard.c`, `pio_spi`) | Elehobica | BSD-2 | BSD | OK |

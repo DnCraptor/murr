@@ -836,7 +836,8 @@
    "10": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "11": [
     "video.hdmi",
@@ -846,12 +847,14 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "14": [
     "ps2",
@@ -897,7 +900,8 @@
    "6": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "7": [
     "video.hdmi",
@@ -907,12 +911,14 @@
    "8": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "9": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   },
   "id": "M1",
@@ -971,7 +977,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    [
     "ps2",
@@ -997,6 +1004,14 @@
     "data": 8,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 13,
+    "cs": 6,
+    "data": 12,
+    "dc": 10,
+    "led": 9,
+    "rst": 8
    },
    "vga": {
     "base": 6
@@ -1049,7 +1064,8 @@
    "10": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "11": [
     "video.hdmi",
@@ -1059,12 +1075,14 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "14": [
     "nespad"
@@ -1105,7 +1123,8 @@
    "6": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "7": [
     "video.hdmi",
@@ -1115,12 +1134,14 @@
    "8": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "9": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   },
   "id": "M1P1",
@@ -1169,7 +1190,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   ],
   "sources": [
@@ -1193,6 +1215,14 @@
     "data": 8,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 13,
+    "cs": 6,
+    "data": 12,
+    "dc": 10,
+    "led": 9,
+    "rst": 8
    },
    "vga": {
     "base": 6
@@ -1260,7 +1290,8 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
@@ -1270,17 +1301,20 @@
    "14": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "15": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "16": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "17": [
     "video.hdmi",
@@ -1290,12 +1324,14 @@
    "18": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "19": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "2": [
     "ps2"
@@ -1398,7 +1434,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   ],
   "sources": [
@@ -1420,6 +1457,14 @@
     "data": 14,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 19,
+    "cs": 12,
+    "data": 18,
+    "dc": 16,
+    "led": 15,
+    "rst": 14
    },
    "vga": {
     "base": 12
@@ -1480,7 +1525,8 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
@@ -1490,17 +1536,20 @@
    "14": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "15": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "16": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "17": [
     "video.hdmi",
@@ -1510,12 +1559,14 @@
    "18": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "19": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "2": [
     "ps2"
@@ -1604,7 +1655,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   ],
   "sources": [
@@ -1626,6 +1678,14 @@
     "data": 14,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 19,
+    "cs": 12,
+    "data": 18,
+    "dc": 16,
+    "led": 15,
+    "rst": 14
    },
    "vga": {
     "base": 12

@@ -22,6 +22,7 @@ video:
   hdmi: {backend: pio, base: 12, clk: 12, data: 14, rgb_not_bgr: true, invert_pairs: true}
   vga: {base: 12}
   composite: {base: 12}
+  tft: {cs: 12, rst: 14, led: 15, dc: 16, data: 18, clk: 19}   # ST7789 / ILI9341 on the same header (pico-speccy drivers/st7789)
 sd: {mode: spi, spi: 0, clk: 6, cmd: 7, dat0: 4, dat3: 5}
 audio:
   i2s: {data: 9, bclk: 10, lrck: 11, dac: TDA1387}
@@ -37,4 +38,4 @@ pio:
 shared:
   - [console.uart, ps2.mouse]
   - [audio.i2s, audio.pwm]
-  - [video.hdmi, video.vga, video.composite]
+  - [video.hdmi, video.vga, video.composite, video.tft]

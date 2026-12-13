@@ -162,10 +162,20 @@ void frank_video_start(void);
  * SRAM) runs over and over between the output's interrupts. The one way that
  * works for VGA too, whose start never returns. */
 void __attribute__((noreturn)) frank_video_run(void (*idle)(void));
-/* Composite: PAL (625 lines) instead of NTSC (525, the default). Before the start. */
+/* Composite (SOFTTV) and TV: PAL (625 lines) instead of NTSC (525, the
+ * default); select_mode(FRANK_MODE_TV_PAL / _NTSC) is the same. Before the start. */
 void frank_video_set_composite_pal(bool pal);
+/* TFT: the backlight 0..10 (PWM, live; 0 is the dimmest step, never off), and
+ * the panel's MADCTL flags and inversion (before frank_video_init: its command
+ * list; FRANK_TFT_MADCTL_*). No-ops elsewhere. */
+void frank_video_tft_brightness(int level);
+void frank_video_tft_panel(uint8_t madctl, bool invert);
+#define FRANK_TFT_MADCTL_BGR (1u << 3)   /* BGR pixel order */
+#define FRANK_TFT_MADCTL_MV  (1u << 5)   /* row / column exchange: landscape, as these boards wire it */
+#define FRANK_TFT_MADCTL_MX  (1u << 6)   /* X flip */
+#define FRANK_TFT_MADCTL_MY  (1u << 7)   /* Y flip */
 uint32_t frank_video_frame_count(void);
-const char *frank_video_backend(void);   /* "hstx", "lut", "pio", "murm", "vga" or "composite" */
+const char *frank_video_backend(void);   /* "hstx", "lut", "pio", "murm", "vga", "composite", "tv" or "tft" */
 int frank_video_vb(void);                /* the same as a FRANK_VB_* (frank_video_timing's vb) */
 
 /* ---- HDMI audio: 16-bit stereo at 44.1 kHz (or frank_hdmi_audio_rate's) ---- */
@@ -251,6 +261,11 @@ enum {
     FRANK_MODE_1280x720_60,    /* 60.00 Hz, clk_sys 378 only */
     FRANK_MODE_1440x576_50,    /* per machine; CEA 1440x576p50 (VIC 30) at 540 */
     FRANK_MODE_1440x480_60,    /* CEA 1440x480p60 (VIC 15) at 540 */
+    /* the single-output displays: their one picture, 320 x 240 (a field of the
+     * TV's lines; the TFT's panel, its numbers nominal: a push, not a scan) */
+    FRANK_MODE_TV_PAL,         /* SOFTTV, TV: 312-line fields at 50 Hz */
+    FRANK_MODE_TV_NTSC,        /* SOFTTV, TV: 262-line fields at 60 Hz */
+    FRANK_MODE_TFT_320x240,    /* TFT: ST7789 / ILI9341 */
     FRANK_MODE_COUNT
 };
 #define FRANK_MODE_NONE (-1)
@@ -393,7 +408,8 @@ bool frank_vga_hstx_div(uint32_t sys_hz, uint32_t pixel_hz, int *div, int *k);
  * ladder ties the first two together through the monitor's load, an HDMI
  * connector does not: pico-speccy's graphics_init), or the firmware decides
  * with frank_video_select_output() before it; a fixed build answers its own. */
-enum { FRANK_VIDEO_OUTPUT_HDMI, FRANK_VIDEO_OUTPUT_VGA, FRANK_VIDEO_OUTPUT_COMPOSITE };
+enum { FRANK_VIDEO_OUTPUT_HDMI, FRANK_VIDEO_OUTPUT_VGA, FRANK_VIDEO_OUTPUT_COMPOSITE, FRANK_VIDEO_OUTPUT_TV,
+       FRANK_VIDEO_OUTPUT_TFT };
 int frank_video_output(void);
 int frank_video_probe(void);                   /* the pins' verdict (auto), else the build's output */
 bool frank_video_select_output(int output);    /* auto, before frank_video_init: false if not built */

@@ -78,6 +78,18 @@ int main(void) {
     for (int m = 1; m < FRANK_MODE_COUNT; m++) expect_none(m, FRANK_VB_PIO, 504);
     expect(FRANK_MODE_640x480_60, FRANK_VB_PIO, 504, 800, 525, 25200000);
     for (int vb = FRANK_VB_SOFTTV; vb <= FRANK_VB_TFT; vb++) expect_none(FRANK_MODE_640x480_60, vb, 504);
+    /* the single-output displays: their own rows, no one else's */
+    for (unsigned c = 0; c < 4; c++) {
+        expect(FRANK_MODE_TV_PAL, FRANK_VB_SOFTTV, clocks[c], 480, 312, 7500000);
+        expect(FRANK_MODE_TV_PAL, FRANK_VB_TV, clocks[c], 480, 312, 7500000);
+        expect(FRANK_MODE_TV_NTSC, FRANK_VB_TV, clocks[c], 480, 262, 7552000);
+        expect(FRANK_MODE_TFT_320x240, FRANK_VB_TFT, clocks[c], 340, 248, 4216000);
+        expect_none(FRANK_MODE_TFT_320x240, FRANK_VB_TV, clocks[c]);
+        for (int vb = FRANK_VB_HSTX; vb <= FRANK_VB_VGA_HSTX; vb++) {
+            expect_none(FRANK_MODE_TV_PAL, vb, clocks[c]);
+            expect_none(FRANK_MODE_TFT_320x240, vb, clocks[c]);
+        }
+    }
 
     /* the standard set (video-v2.md, "The timings") */
     for (unsigned c = 0; c < 3; c++) {

@@ -24,6 +24,8 @@
  * On VGA (vga_scan: FRANK_VGA_BACKEND=pio or hstx_pwm):
  *   ~C vga N~           the colour: solid (0), checker (1), dither (2), dither4 (3), pwm (4)
  *   ~C phase N~         PWM's four sub-samples rotated by N (0..3)
+ * On the TFT (FRANK_VIDEO_OUT=tft):
+ *   ~C bl N~            the backlight, 0..10
  * A strip at the bottom of the picture names the mode and the settings, so
  * that the monitor says what it shows.
  *
@@ -486,6 +488,12 @@ static void cmd_phase(const char *a) {
     printf("vga pwm phase %d\n", n);
 }
 
+static void cmd_bl(const char *a) {
+    const int n = (int)strtol(a, NULL, 0);
+    frank_video_tft_brightness(n);
+    printf("tft backlight %d%s\n", n, strcmp(frank_video_backend(), "tft") == 0 ? "" : " (not a TFT: nothing)");
+}
+
 /* lines and frames a second over 2 s: the refresh as the sink sees it */
 static void cmd_hz(const char *a) {
     unsigned secs = (unsigned)strtoul(a, NULL, 0);
@@ -539,6 +547,7 @@ int main(void) {
     frank_console_add("cycle", cmd_cycle, "S: the next mode every S seconds (0: stop)");
     frank_console_add("vga", cmd_vga, "[0..4]: VGA's colour: solid, checker, dither, dither4, pwm");
     frank_console_add("phase", cmd_phase, "0..3: VGA PWM's sub-samples rotated");
+    frank_console_add("bl", cmd_bl, "0..10: the TFT's backlight");
 
     draw_background();
     frank_video_init();

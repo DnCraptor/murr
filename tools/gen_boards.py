@@ -72,7 +72,10 @@ def pin_claims(b):
     if p is not None:
         add("psram", p)   # the board's own pin; the rest of the list is probed, not wired here
     for kind, v in b.get("video", {}).items():
-        add(f"video.{kind}", *range(v["base"], v["base"] + 8))
+        if "base" in v:   # eight pins from base: HDMI, the VGA ladder, composite
+            add(f"video.{kind}", *range(v["base"], v["base"] + 8))
+        else:             # a panel's own pins (video.tft: cs, rst, led, dc, data, clk)
+            add(f"video.{kind}", *[p for k, p in v.items() if isinstance(p, int) and k not in NOT_PINS])
     for key in ("sd", "sd_spi_fallback"):
         sd = b.get(key)
         if not sd:

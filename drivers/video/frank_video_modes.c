@@ -47,6 +47,8 @@ typedef struct {
 #define P  (1u << FRANK_VB_PIO_LUT | 1u << FRANK_VB_PIO)
 #define V  (1u << FRANK_VB_VGA_PIO)
 #define VH (1u << FRANK_VB_VGA_HSTX)
+#define TV (1u << FRANK_VB_SOFTTV | 1u << FRANK_VB_TV)
+#define TF (1u << FRANK_VB_TFT)
 
 static const row_t rows[] = {
     /* ---- clk_sys 540: 25.2 MHz would be 540 / 21.4, so the standard modes run at
@@ -150,12 +152,23 @@ static const row_t rows[] = {
     /* VESA 800x600 @72 (DMT 0x0A): 50.0 MHz nominal, here 50.4 (1040 x 666 ->
      * 48.46 kHz, 72.8 Hz), +H +V; frank-react's, HSTX at 252 / 504 (clk_hstx 252) */
     {FRANK_MODE_800x600_72, H, 0, {50400000, 800, 56, 120, 64, 600, 37, 6, 23, 0, 0, 72, 0}},
+
+    /* ---- the single-output displays: 320 x 240, nominal rows (the drivers
+     * keep their own line counts and clocks; these say the picture and the
+     * field, so that frame_lines() and frank_video_lines() pace by it) ---- */
+    /* PAL: 64 us lines (480 at 7.5 MHz), a 312-line field, 50.08 Hz */
+    {FRANK_MODE_TV_PAL, TV, 0, {7500000, 320, 24, 36, 100, 240, 30, 3, 39, 1, 1, 50, 0}},
+    /* NTSC: 63.6 us lines, a 262-line field, 60.05 Hz */
+    {FRANK_MODE_TV_NTSC, TV, 0, {7552000, 320, 24, 36, 100, 240, 6, 3, 13, 1, 1, 60, 0}},
+    /* the TFT: 320 x 240 pushed, about 50 a second at 62.5 MHz SPI */
+    {FRANK_MODE_TFT_320x240, TF, 0, {4216000, 320, 4, 4, 12, 240, 1, 1, 6, 0, 0, 50, 0}},
 };
 
 static const char *const names[FRANK_MODE_COUNT] = {
     "640x480@60", "640x480@50", "720x480@60", "720x576@50", "800x600@50", "800x600@60", "800x600@72",
     "640x480@90", "640x480@75", "720x480@90", "720x576@75",
     "1024x768", "1280x720@50", "1280x720@60", "1440x576@50", "1440x480@60",
+    "TV PAL", "TV NTSC", "TFT 320x240",
 };
 
 const char *frank_mode_name(int m) { return m >= 0 && m < FRANK_MODE_COUNT ? names[m] : "?"; }
@@ -267,6 +280,10 @@ static bool clock_ok(int vb, unsigned mhz, uint32_t pixel_hz) {
          * to a step that keeps a line a whole number of clk_sys cycles, else
          * the stretched pixels wander down the screen (pico-amiga) */
         return sys >= 2 * (uint64_t)pixel_hz;
+    case FRANK_VB_SOFTTV:   /* the encoder's own clock (frank_video.c: 504 MHz on the RP2350) */
+    case FRANK_VB_TV:       /* a fractional divider: the TV takes it */
+    case FRANK_VB_TFT:      /* the SPI's clock, not a pixel clock */
+        return true;
     default:
         return false;
     }

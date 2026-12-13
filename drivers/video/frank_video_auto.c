@@ -105,6 +105,10 @@ bool fvh_frank_video_set_colour_snap(bool on);
 bool fvv_frank_video_set_colour_snap(bool on);
 void *fvh_frank_video_spare(uint32_t size);
 void *fvv_frank_video_spare(uint32_t size);
+void fvh_frank_video_tft_brightness(int level);
+void fvv_frank_video_tft_brightness(int level);
+void fvh_frank_video_tft_panel(uint8_t madctl, bool invert);
+void fvv_frank_video_tft_panel(uint8_t madctl, bool invert);
 void __attribute__((noreturn)) fvh_frank_video_run(void (*idle)(void));
 void __attribute__((noreturn)) fvv_frank_video_run(void (*idle)(void));
 
@@ -241,3 +245,11 @@ uint32_t frank_video_stalled_lines(void) { return is_vga() ? fvv_frank_video_sta
 uint32_t frank_video_build_us(void) { return is_vga() ? fvv_frank_video_build_us() : fvh_frank_video_build_us(); }
 bool __not_in_flash_func(frank_video_pump)(void) { return chosen == FRANK_VIDEO_OUTPUT_VGA ? fvv_frank_video_pump() : fvh_frank_video_pump(); }
 bool frank_video_set_colour_snap(bool on) { return is_vga() ? fvv_frank_video_set_colour_snap(on) : fvh_frank_video_set_colour_snap(on); }
+void frank_video_tft_brightness(int level) {
+    if (is_vga()) fvv_frank_video_tft_brightness(level);
+    else fvh_frank_video_tft_brightness(level);
+}
+void frank_video_tft_panel(uint8_t madctl, bool invert) {
+    if (is_vga()) fvv_frank_video_tft_panel(madctl, invert);
+    else fvh_frank_video_tft_panel(madctl, invert);
+}
