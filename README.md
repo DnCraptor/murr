@@ -79,6 +79,8 @@ SDK and USB
 - **sekigon-gonnoc**: [Pico-PIO-USB](https://github.com/sekigon-gonnoc/Pico-PIO-USB)
 - **Ryan Wendland**: the XInput host driver, from [usb64](https://github.com/Ryzee119/usb64)
 - **Fruit-Bat**: the HID report descriptor parser (`hid_ri`, `hid_rip`)
+- **drewpo28**: pico-speccy's HidPadLayout, the base of the USB gamepad descriptor
+  decoder (`hid_pad_layout`)
 
 Video
 - **fliperama86**: pico_hdmi, the base of the HSTX HDMI driver

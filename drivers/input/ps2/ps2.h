@@ -4,7 +4,7 @@
  * Supports both keyboard and mouse on the same PIO with different state machines.
  * Uses a single PIO program instance shared between devices.
  *
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  */
 
 #ifndef PS2_H

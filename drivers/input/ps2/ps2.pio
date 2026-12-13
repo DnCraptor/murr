@@ -10,7 +10,7 @@
 ; Protocol: 11 clock cycles = 1 start + 8 data + 1 parity + 1 stop
 ; Total bits captured: 11 samples * 2 bits = 22 bits per frame
 ;
-; SPDX-License-Identifier: GPL-2.0-or-later
+; SPDX-License-Identifier: MIT
 
 .program ps2_rx
 

@@ -2,7 +2,7 @@
  * frank-quake2 — Quake II for RP2350
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: MIT
  *
  * PIO HDMI (DVI) output for boards whose HDMI pins are not the HSTX ones
  * (Z0: Waveshare RP2350-PiZero, GPIO 32..39). From the frank-msx / pico-nes
