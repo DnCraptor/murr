@@ -122,6 +122,17 @@ jobs:
           - {board: GB, example: runtime, opts: ""}
           - {board: XT, example: runtime, opts: ""}
           - {board: NA, example: runtime, opts: "-DFRANK_RUNTIME_BOARD=ON"}
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=vga -DFRANK_VGA_BACKEND=pio"}       # vga_scan (video-v2 phase 5)
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=vga -DFRANK_VGA_BACKEND=hstx_pwm"}
+          - {board: M1, example: video, opts: "-DFRANK_VIDEO_OUT=vga"}
+          - {board: M1, example: video, opts: "-DFRANK_VIDEO_OUT=auto"}
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=auto"}
+          - {board: DV, example: video, opts: "-DFRANK_VIDEO_OUT=auto -DFRANK_HDMI_BACKEND=lut"}
+          - {board: PC, example: video, opts: "-DFRANK_VIDEO_OUT=auto"}
+          - {board: M1, example: video, opts: "-DFRANK_VIDEO_OUT=tv"}
+          - {board: M1P1, example: video, opts: "-DFRANK_VIDEO_OUT=tv"}
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=tft"}
+          - {board: M1P1, example: video, opts: "-DFRANK_VIDEO_OUT=tft -DFRANK_TFT_PANEL=ili9341 -DFRANK_TFT_INVERT=ON"}
           - {board: TW, example: video, opts: "-DFRANK_ALLOW_UNSTABLE=ON"}   # unstable: no images, the code still builds
     steps:
       - uses: actions/checkout@v4

@@ -24,6 +24,8 @@
  * On VGA (vga_scan: FRANK_VGA_BACKEND=pio or hstx_pwm):
  *   ~C vga N~           the colour: solid (0), checker (1), dither (2), dither4 (3), pwm (4)
  *   ~C phase N~         PWM's four sub-samples rotated by N (0..3)
+ * On the PIO LUT:
+ *   ~C snap N~          colours snapped to one TMDS character twice (an MS2130 capture card)
  * On the TFT (FRANK_VIDEO_OUT=tft):
  *   ~C bl N~            the backlight, 0..10
  * A strip at the bottom of the picture names the mode and the settings, so
@@ -213,14 +215,26 @@ static void cmd_rate(const char *a) {
 
 static void cmd_stat(const char *a) {
     (void)a;
+    static const char *const out_name[] = {"hdmi", "vga", "composite", "tv", "tft"};
+    const int o = frank_video_output();
+    printf("video: %s on %s (pins say %s), %s, %lu lines a frame, line formats 0x%lx%s\n", frank_video_backend(),
+           o >= 0 && o <= FRANK_VIDEO_OUTPUT_TFT ? out_name[o] : "?", out_name[frank_video_probe()],
+           frank_video_mode() >= 0 ? frank_mode_name(frank_video_mode()) : "own timing", (unsigned long)frank_video_frame_lines(),
+           (unsigned long)frank_video_formats(), frank_video_dvi_forced() ? ", DVI forced" : "");
 #if VIDEO_TEST_AUDIO
-    printf("video: %s, frame %lu, audio frames taken %lu, at %lu us\n", frank_video_backend(),
+    printf("video: frame %lu, audio frames taken %lu, at %lu us\n",
            (unsigned long)frank_video_frame_count(), (unsigned long)frank_hdmi_audio_consumed(),
            (unsigned long)time_us_32());
 #else
-    printf("video: %s, frame %lu, at %lu us (no HDMI audio)\n", frank_video_backend(),
+    printf("video: frame %lu, at %lu us (no HDMI audio)\n",
            (unsigned long)frank_video_frame_count(), (unsigned long)time_us_32());
 #endif
+}
+
+static void cmd_snap(const char *a) {
+    const bool on = strtol(a, NULL, 0) != 0;
+    printf("colour snap %s%s\n", on ? "on" : "off",
+           frank_video_set_colour_snap(on) ? "" : " (nothing to snap on this back-end)");
 }
 
 /* ---- the catalogue (HSTX; elsewhere only mode 0 works) ---- */
@@ -498,9 +512,10 @@ static void cmd_bl(const char *a) {
 static void cmd_hz(const char *a) {
     unsigned secs = (unsigned)strtoul(a, NULL, 0);
     if (!secs) secs = 2;
-    const uint32_t s0 = frank_hdmi_audio_starved();
+#if VIDEO_TEST_AUDIO
+    const uint32_t s0 = frank_hdmi_audio_starved(), a0 = frank_hdmi_audio_consumed();
+#endif
     const uint32_t l0 = frank_video_lines(), f0 = frank_video_frame_count(), t0 = time_us_32();
-    const uint32_t a0 = frank_hdmi_audio_consumed();
     while (time_us_32() - t0 < secs * 1000000u) {
         frank_watchdog_feed();
 #if VIDEO_TEST_AUDIO
@@ -510,18 +525,20 @@ static void cmd_hz(const char *a) {
     const uint32_t t = time_us_32() - t0;
     const uint64_t lines = (uint64_t)(frank_video_lines() - l0) * 1000000u;
     const uint64_t frames = (uint64_t)(frank_video_frame_count() - f0) * 1000000u;
-    const uint64_t audio = (uint64_t)(frank_hdmi_audio_consumed() - a0) * 1000000u;
     const uint32_t vt = frank_timing_v_total(frank_video_cur_timing());
     const uint32_t lps = (uint32_t)(lines / t);                       /* lines/s */
     const uint32_t hz1000 = vt ? (uint32_t)(lines * 1000u / t / vt) : 0;
     printf("hz: %lu lines/s, %lu.%03lu Hz by lines (%u a frame), %lu.%02lu frames/s, late %lu\n", (unsigned long)lps,
            (unsigned long)hz1000 / 1000, (unsigned long)hz1000 % 1000, vt, (unsigned long)(frames / t),
            (unsigned long)(frames * 100 / t % 100), (unsigned long)frank_video_late_lines());
+#if VIDEO_TEST_AUDIO
     /* the sink plays at the rate the ACR announces: fewer frames a second
      * than that drain its FIFO (a dropout every so often) */
+    const uint64_t audio = (uint64_t)(frank_hdmi_audio_consumed() - a0) * 1000000u;
     printf("audio: %lu.%02lu frames/s to the sink (%u announced), starved %lu over %u s\n",
            (unsigned long)(audio / t), (unsigned long)(audio * 100 / t % 100), audio_rate,
            (unsigned long)(frank_hdmi_audio_starved() - s0), secs);
+#endif
 }
 
 static volatile unsigned cycle_s;
@@ -536,7 +553,7 @@ int main(void) {
     frank_console_add("tone", cmd_tone, "HZ: the HDMI test tone (0: silence)");
     frank_console_add("rate", cmd_rate, "[32000|44100|48000]: the HDMI audio rate");
 #endif
-    frank_console_add("stat", cmd_stat, "video back-end and frame count");
+    frank_console_add("stat", cmd_stat, "video back-end, output, mode, formats, frame count");
     frank_console_add("mode", cmd_mode, "[N]: an output mode of the catalogue (no N: the list)");
     frank_console_add("scale", cmd_scale, "1|1.5|2|3|4: the picture at that scale, centred, cut if bigger");
     frank_console_add("fmt", cmd_fmt, "pal8|pal4|rgb444|rgb555: the picture as lines of that format");
@@ -548,6 +565,7 @@ int main(void) {
     frank_console_add("vga", cmd_vga, "[0..4]: VGA's colour: solid, checker, dither, dither4, pwm");
     frank_console_add("phase", cmd_phase, "0..3: VGA PWM's sub-samples rotated");
     frank_console_add("bl", cmd_bl, "0..10: the TFT's backlight");
+    frank_console_add("snap", cmd_snap, "0|1: PIO LUT colours snapped for a capture card");
 
     draw_background();
     frank_video_init();

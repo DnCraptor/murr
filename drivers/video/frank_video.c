@@ -124,10 +124,10 @@ static unsigned __attribute__((unused)) sys_mhz(void) { return (clock_get_hz(clk
     ((FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN) || FRANK_VIDEO_OUT_TFT ||                      \
      (!FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV && FRANK_VIDEO_HDMI_LINES))
 /* hdmi_pio is this build's output (a board's HDMI back-end is in its header
- * whatever FRANK_VIDEO_OUT is) */
+ * whatever FRANK_VIDEO_OUT or FRANK_HDMI_BACKEND is: murm is not hdmi_pio) */
 #define FRANK_VIDEO_HDMI_PIO_OUT                                                                  \
-    ((FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO) && !FRANK_VIDEO_OUT_VGA &&             \
-     !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV && !FRANK_VIDEO_OUT_TFT)
+    ((FRANK_VIDEO_HDMI_BACKEND_PIO || FRANK_VIDEO_USE_PIO) && !FRANK_VIDEO_HDMI_MURM &&           \
+     !FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_OUT_TV && !FRANK_VIDEO_OUT_TFT)
 #if FRANK_VIDEO_LINES
 /* ---- the line path's state, shared by those back-ends ---- */
 static frank_video_line_fn line_fn;
