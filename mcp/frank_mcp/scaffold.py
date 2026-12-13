@@ -11,7 +11,7 @@ from pathlib import Path
 from .bench import BenchError
 from .paths import BOARDS_JSON, EXAMPLES, SDK, TEMPLATE
 
-SDK_URL = "https://github.com/rh1tech/frank-sdk.git"
+SDK_URL = "https://github.com/rh1tech/murr.git"
 FEATURE_LIBS = {"video": "frank_video", "audio": "frank_audio", "storage": "frank_storage",
                 "input": "frank_input", "link": "frank_link"}
 

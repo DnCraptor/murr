@@ -6,7 +6,7 @@
 set -euo pipefail
 
 SLOT=${1:?slot number}
-REPO=rh1tech/frank-sdk
+REPO=rh1tech/murr
 IMAGE=frank-sdk-pr:latest
 NETWORK=frank-sdk-pr
 NAME=rbx1-frank-sdk-pr-$SLOT
