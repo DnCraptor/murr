@@ -21,6 +21,9 @@
  *   ~C hz [S]~          lines and frames a second, measured over S s (2) from frank_video_lines(),
  *                       and the audio frames a second against the rate announced, starved frames
  *   ~C cycle S~         every S seconds the next mode the clock allows (0: stop)
+ * On VGA (vga_scan: FRANK_VGA_BACKEND=pio or hstx_pwm):
+ *   ~C vga N~           the colour: solid (0), checker (1), dither (2), dither4 (3), pwm (4)
+ *   ~C phase N~         PWM's four sub-samples rotated by N (0..3)
  * A strip at the bottom of the picture names the mode and the settings, so
  * that the monitor says what it shows.
  *
@@ -467,6 +470,22 @@ static void cmd_aspect(const char *a) {
     draw_status();
 }
 
+static void cmd_vga(const char *a) {
+    static const char *const names[] = {"solid", "checker", "dither", "dither4", "pwm"};
+    if (a && *a) {
+        const int n = (int)strtol(a, NULL, 0);
+        if (!frank_video_set_vga_colour(n)) printf("vga: colour %d refused (not VGA, or PWM in or out of a PIO scanout)\n", n);
+    }
+    const int c = frank_video_vga_colour();
+    printf("vga colour %s\n", c >= 0 && c <= FRANK_VGA_PWM ? names[c] : "none (not VGA)");
+}
+
+static void cmd_phase(const char *a) {
+    const int n = (int)strtol(a, NULL, 0) & 3;
+    frank_video_set_vga_pwm_phase(n);
+    printf("vga pwm phase %d\n", n);
+}
+
 /* lines and frames a second over 2 s: the refresh as the sink sees it */
 static void cmd_hz(const char *a) {
     unsigned secs = (unsigned)strtoul(a, NULL, 0);
@@ -518,6 +537,8 @@ int main(void) {
     frank_console_add("aspect", cmd_aspect, "0|1: the AVI InfoFrame's aspect, 4:3 or 16:9");
     frank_console_add("hz", cmd_hz, "[S]: lines, frames and audio frames a second, measured over S s (2)");
     frank_console_add("cycle", cmd_cycle, "S: the next mode every S seconds (0: stop)");
+    frank_console_add("vga", cmd_vga, "[0..4]: VGA's colour: solid, checker, dither, dither4, pwm");
+    frank_console_add("phase", cmd_phase, "0..3: VGA PWM's sub-samples rotated");
 
     draw_background();
     frank_video_init();

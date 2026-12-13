@@ -84,9 +84,39 @@ target_include_directories(frank_video INTERFACE
     ${FRANK_SDK_DIR}/drivers/video/include
     ${FRANK_SDK_DIR}/drivers/video/hstx      # hstx_packet.h is shared by both
 )
-# the output: hdmi (default), vga or composite, one per build (shared pins)
-set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga or composite")
-set_property(CACHE FRANK_VIDEO_OUT PROPERTY STRINGS hdmi vga composite)
+# the output: hdmi (default), vga or composite, one per build (shared pins); or
+# auto: HDMI and VGA in one image, the pins probed at frank_video_init
+# (frank_video_probe) or the firmware's choice (frank_video_select_output):
+# frank_video.c twice (the HDMI side as FRANK_HDMI_BACKEND says, the VGA side
+# vga_scan's, FRANK_VGA_BACKEND pio or hstx_pwm), frank_video_auto.c the API
+set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga, composite or auto (hdmi and vga)")
+set_property(CACHE FRANK_VIDEO_OUT PROPERTY STRINGS hdmi vga composite auto)
+if(FRANK_VIDEO_OUT STREQUAL "auto")
+    if(FRANK_BOARD_VGA_BASE STREQUAL "" OR FRANK_BOARD_VIDEO_BACKEND STREQUAL "")
+        message(FATAL_ERROR "frank-sdk: FRANK_VIDEO_OUT=auto needs HDMI and VGA on ${FRANK_BOARD} (video.hdmi, video.vga)")
+    endif()
+    if(FRANK_BOARD_VGA_BASE STREQUAL "12" AND NOT FRANK_BOARD_MCU STREQUAL "rp2040")
+        set(_vga_default hstx_pwm)
+    else()
+        set(_vga_default pio)
+    endif()
+    set(FRANK_VGA_BACKEND "${_vga_default}" CACHE STRING "VGA back-end: hstx (DispHSTX), hstx_pwm or pio")
+    if(NOT FRANK_VGA_BACKEND STREQUAL "pio" AND NOT FRANK_VGA_BACKEND STREQUAL "hstx_pwm")
+        message(FATAL_ERROR "frank-sdk: FRANK_VIDEO_OUT=auto takes FRANK_VGA_BACKEND=pio or hstx_pwm (vga_scan), not ${FRANK_VGA_BACKEND}")
+    endif()
+    if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm" AND (FRANK_BOARD_MCU STREQUAL "rp2040" OR NOT FRANK_BOARD_VGA_BASE STREQUAL "12"))
+        message(FATAL_ERROR "frank-sdk: FRANK_VGA_BACKEND=hstx_pwm needs an RP2350 with the ladder on GPIO12-19; use pio")
+    endif()
+    target_sources(frank_video INTERFACE
+        ${FRANK_SDK_DIR}/drivers/video/frank_video_vga.c
+        ${FRANK_SDK_DIR}/drivers/video/frank_video_auto.c
+        ${FRANK_SDK_DIR}/drivers/video/vga/vga_scan.c)
+    target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga ${FRANK_SDK_DIR}/drivers/video)
+    target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_AUTO=1)
+    if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm")
+        target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_AUTO_VGA_HSTX_PWM=1)
+    endif()
+endif()
 if(FRANK_BOARD_MCU STREQUAL "rp2040")
     if(FRANK_VIDEO_OUT STREQUAL "composite" AND FRANK_BOARD_COMPOSITE_BASE STREQUAL "")
         message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD} has no composite pinout")
@@ -97,16 +127,21 @@ if(FRANK_BOARD_MCU STREQUAL "rp2040")
 endif()
 if(FRANK_VIDEO_OUT STREQUAL "vga")
     # hstx: Miroslav Nemecek's DispHSTX (frank-nes, frank-msx), GPIO12-19 only,
-    # time-dithered colour; pio: any pin base (M1's GPIO6), the Murmulator's
-    # 2-bit ladder with a 2-pixel dither. The default: hstx where the ladder
-    # is on GPIO12-19.
+    # time-dithered colour, 640x480 and rows only; pio and hstx_pwm: vga_scan
+    # (drivers/video/vga), the catalogue's VGA rows, the window, lines, the
+    # colour modes (frank_video_set_vga_colour): pio on any pin base (M1's
+    # GPIO6), Bayer 2x2 by default; hstx_pwm the serializer on GPIO12-19, PWM
+    # inside each pixel. The default: hstx where the ladder is on GPIO12-19.
     if(FRANK_BOARD_VGA_BASE STREQUAL "12" AND NOT FRANK_BOARD_MCU STREQUAL "rp2040")
         set(_vga_default hstx)
     else()
         set(_vga_default pio)
     endif()
-    set(FRANK_VGA_BACKEND "${_vga_default}" CACHE STRING "VGA back-end: hstx (DispHSTX) or pio")
-    set_property(CACHE FRANK_VGA_BACKEND PROPERTY STRINGS hstx pio)
+    set(FRANK_VGA_BACKEND "${_vga_default}" CACHE STRING "VGA back-end: hstx (DispHSTX), hstx_pwm or pio")
+    set_property(CACHE FRANK_VGA_BACKEND PROPERTY STRINGS hstx hstx_pwm pio)
+    if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm" AND (FRANK_BOARD_MCU STREQUAL "rp2040" OR NOT FRANK_BOARD_VGA_BASE STREQUAL "12"))
+        message(FATAL_ERROR "frank-sdk: FRANK_VGA_BACKEND=hstx_pwm needs an RP2350 with the ladder on GPIO12-19; use pio")
+    endif()
     if(FRANK_VGA_BACKEND STREQUAL "hstx")
         if(FRANK_BOARD_MCU STREQUAL "rp2040")
             message(FATAL_ERROR "frank-sdk: RP2040 has no HSTX; use FRANK_VGA_BACKEND=pio")
@@ -163,9 +198,12 @@ if(FRANK_VIDEO_OUT STREQUAL "vga")
         set_source_files_properties(${_dh}/disphstx.c PROPERTIES COMPILE_OPTIONS
             "-Wno-unused-function;-Wno-unused-variable;-Wno-unused-parameter;-Wno-unused-but-set-variable;-Wno-sign-compare;-Wno-incompatible-pointer-types;-Wno-int-conversion;-Wno-pointer-sign")
     else()
-        target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga_pio/vga_pio.c)
-        target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga_pio)
-        target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_VGA_PIO=1)
+        target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga/vga_scan.c)
+        target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga)
+        target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_VGA_SCAN=1)
+        if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm")
+            target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_VGA_HSTX_PWM=1)
+        endif()
     endif()
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_OUT_VGA=1)
 elseif(FRANK_VIDEO_OUT STREQUAL "composite")
@@ -256,10 +294,10 @@ endif()
 # same lines with nothing of HDMI's in them, so no HDMI sound. Without it the
 # link is DVI only while the sound is not on HDMI (frank_audio).
 option(FRANK_HDMI_DVI "HDMI back-end in DVI for good (no data islands, no HDMI sound)" OFF)
-if(FRANK_HDMI_DVI AND FRANK_VIDEO_OUT STREQUAL "hdmi" AND NOT FRANK_HDMI_BACKEND STREQUAL "murm")
+if(FRANK_HDMI_DVI AND (FRANK_VIDEO_OUT STREQUAL "hdmi" OR FRANK_VIDEO_OUT STREQUAL "auto") AND NOT FRANK_HDMI_BACKEND STREQUAL "murm")
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_DVI=1)
 endif()
-if(NOT FRANK_VIDEO_OUT STREQUAL "hdmi")
+if(NOT FRANK_VIDEO_OUT STREQUAL "hdmi" AND NOT FRANK_VIDEO_OUT STREQUAL "auto")
     # no HDMI sources
 elseif(FRANK_HDMI_BACKEND STREQUAL "murm")
     if(FRANK_BOARD_VIDEO_BACKEND STREQUAL "")

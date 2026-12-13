@@ -14,14 +14,14 @@ Generated from [`boards/dv.yaml`](../../boards/dv.yaml) by `tools/gen_boards.py`
 | GPIO | Function |
 |---:|---|
 | 5 | sd |
-| 6 | video.hdmi |
-| 7 | video.hdmi |
-| 8 | video.hdmi |
-| 9 | video.hdmi |
-| 10 | video.hdmi |
-| 11 | video.hdmi |
-| 12 | video.hdmi |
-| 13 | video.hdmi |
+| 6 | video.hdmi / video.vga |
+| 7 | video.hdmi / video.vga |
+| 8 | video.hdmi / video.vga |
+| 9 | video.hdmi / video.vga |
+| 10 | video.hdmi / video.vga |
+| 11 | video.hdmi / video.vga |
+| 12 | video.hdmi / video.vga |
+| 13 | video.hdmi / video.vga |
 | 14 | ps2 |
 | 15 | ps2 |
 | 18 | sd |
@@ -35,6 +35,6 @@ Generated from [`boards/dv.yaml`](../../boards/dv.yaml) by `tools/gen_boards.py`
 | 28 | audio.i2s |
 | 47 | psram |
 
-Shared (a build uses one of each group): audio.i2s vs audio.pwm
+Shared (a build uses one of each group): audio.i2s vs audio.pwm; video.hdmi vs video.vga
 
 Sources: pico-amiga cmake/boards.cmake PICO_DV (run on the bench, 2026-10..12), src/pico/tmds_pio.h (lane order checked against pico-speccy's hdmi_pins_pio); pico-speccy cmake/board-pins.cmake PICO_DV, src/drivers/hdmi/hdmi.h (lane order)

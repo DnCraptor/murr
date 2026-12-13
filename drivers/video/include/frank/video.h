@@ -20,15 +20,19 @@
  * in the output with a border round it, lines in the firmware's own format
  * with their own palette (frank_video_set_line_callback: 12-bit colour, a
  * palette per line, 4-bit interlace pairs), a line counter to pace an
- * emulation by (frank_video_lines) and the HDMI audio rate. On HSTX today; the
+ * emulation by (frank_video_lines) and the HDMI audio rate. On HSTX, the PIO
+ * LUT and VGA through vga_scan (pio, hstx_pwm); the
  * other back-ends answer false to what they cannot do and keep the common
  * mode. The existing calls are the same scan-out's simplest use: set_mode(320,
  * 240) is select_mode(FRANK_MODE_640x480_60) with a 320x240 window doubled.
  *
  * The output is chosen per build, as the pins are shared (cmake
- * -DFRANK_VIDEO_OUT=hdmi|vga|composite; hdmi is the default): VGA through the
- * HSTX on the GPIO12-19 ladder (M2, PC: DispHSTX, time-dithered colour) or
- * through PIO on any pins (M1 too: FRANK_VGA_BACKEND=pio, a 2-pixel dither),
+ * -DFRANK_VIDEO_OUT=hdmi|vga|composite; hdmi is the default), or per boot
+ * (auto: HDMI and VGA in one image, the pins probed: frank_video_probe):
+ * VGA through the HSTX on the GPIO12-19 ladder (M2, PC: DispHSTX, time-
+ * dithered colour, the common mode only; or FRANK_VGA_BACKEND=hstx_pwm,
+ * vga_scan's PWM) or through PIO on any pins (M1 too: FRANK_VGA_BACKEND=pio,
+ * vga_scan, Bayer 2x2: frank_video_set_vga_colour),
  * composite PAL/NTSC through PIO (frank-test's tv-software: M2 family; clk_sys
  * 504 MHz only, see docs/gotchas/composite-504-only.md). Neither
  * carries sound; frank/audio.h's analog outputs do.
@@ -88,16 +92,16 @@ void frank_video_init(void);
 void frank_video_set_row_callback(frank_video_row_fn fn);
 /* 320x240 (the default) or 640x480, before frank_video_start() or while the
  * output runs: then from the next vertical blank, which it waits for (HDMI;
- * VGA through PIO switches at once). The row callback is asked for the new
- * mode's rows from that vblank; the vsync callback runs in it after the
+ * VGA through vga_scan switches at once). The row callback is asked for the
+ * new mode's rows from that vblank; the vsync callback runs in it after the
  * change. The 640x480 mode has a full palette on HSTX (BGR555); on PIO all
  * 256 colours on RP2350 (24 KB from the SRAM heap at the first switch: false
  * when there is none) and the first 16 on RP2040, each channel at the
  * nearest DC-balanced TMDS level (52 of 256, 16..239: a pixel next to any
  * other pixel has no pair to balance it, as a doubled pixel has), so close
- * to the asked colour, not exact; on VGA through PIO (vga_pio) all 256, each
- * the nearest of the ladder's 64 colours. false: a mode the output does not
- * have (DispHSTX's VGA and composite: 320x240 only). */
+ * to the asked colour, not exact; on VGA through vga_scan all 256, in the
+ * colour mode set (frank_video_set_vga_colour). false: a mode the output
+ * does not have (DispHSTX's VGA and composite: 320x240 only). */
 bool frank_video_set_mode(int w, int h);
 int frank_video_width(void);
 int frank_video_height(void);
@@ -346,6 +350,8 @@ typedef struct {
                                 4 (the big modes), or FRANK_XSCALE_3_2 (three output
                                 pixels for two: 720x576 at 16:9, 1440 from 960) */
     uint8_t  flags;          /* FRANK_LINE_* */
+    uint8_t  pal_n;          /* PAL8: the palette entries the line uses, 1..255 (0: all
+                                256); VGA turns only these into pin bytes each line */
 } frank_line_t;
 #define FRANK_XSCALE_3_2 15   /* x1.5: the pattern a, a, b per two source pixels */
 
@@ -360,6 +366,38 @@ typedef struct {
 typedef void (*frank_video_line_fn)(uint32_t row, uint32_t sub, frank_line_t *out);
 bool frank_video_set_line_callback(frank_video_line_fn fn);
 
+/* ---- VGA: the colour of the 2-bit-a-channel ladder ---- */
+/* Solid: the nearest of 64 colours; Checker: a 2x2 checkerboard, 7 levels a
+ * channel; Dither: Bayer 2x2, 13 levels (PIO's default); Dither4: Bayer 4x4,
+ * 49 levels, a coarser pattern (the dithers mix in linear light); PWM: four
+ * sub-samples inside each pixel, 13 levels on PIO and 13..37 on HSTX, no
+ * pattern (HSTX's default; on PIO four bytes a pixel, the state machine at four
+ * times the pixel clock, a monitor that takes one sample a pixel shows stripes:
+ * the phase knob). Before frank_video_start any; after it the dithers and
+ * Solid live, PWM in or out of a PIO scanout not (false: its line width is
+ * fixed at the first mode). false on a back-end that is not VGA. */
+enum { FRANK_VGA_SOLID, FRANK_VGA_CHECKER, FRANK_VGA_DITHER, FRANK_VGA_DITHER4, FRANK_VGA_PWM };
+bool frank_video_set_vga_colour(int mode);
+int frank_video_vga_colour(void);              /* -1: not VGA */
+/* PWM's four sub-samples rotated by n (0..3), live: for a monitor whose
+ * sample point lands on the bright phase (vertical stripes at 576p) */
+void frank_video_set_vga_pwm_phase(int n);
+/* The VGA serializer's clock (pure C): clk_hstx = sys_hz / div (1..4, an even
+ * divider first, clk_hstx at most 180 MHz), k = clk_hstx / pixel_hz cycles a
+ * pixel (1..32), both whole; false where no pair makes the pixel clock. */
+bool frank_vga_hstx_div(uint32_t sys_hz, uint32_t pixel_hz, int *div, int *k);
+
+/* ---- the output ---- */
+/* What this image drives. FRANK_VIDEO_OUT=auto (HDMI and VGA on the same eight
+ * pins, one image for both): frank_video_init() probes the pins first (a VGA
+ * ladder ties the first two together through the monitor's load, an HDMI
+ * connector does not: pico-speccy's graphics_init), or the firmware decides
+ * with frank_video_select_output() before it; a fixed build answers its own. */
+enum { FRANK_VIDEO_OUTPUT_HDMI, FRANK_VIDEO_OUTPUT_VGA, FRANK_VIDEO_OUTPUT_COMPOSITE };
+int frank_video_output(void);
+int frank_video_probe(void);                   /* the pins' verdict (auto), else the build's output */
+bool frank_video_select_output(int output);    /* auto, before frank_video_init: false if not built */
+
 /* ---- timing for the firmware ---- */
 /* Output lines begun since the start, counted so that a multiple of
  * frank_video_frame_lines() is the picture's first line (the window's row
@@ -367,7 +405,7 @@ bool frank_video_set_line_callback(frank_video_line_fn fn);
  * the picture (one frame buffer, never a cut). A 50 Hz mode paces by its
  * frame; a 60 Hz one by the 20 ms of a PAL frame counted in lines (a moving
  * cut, pico-speccy's V-Sync off). Back-ends without a line count (PIO,
- * murm, VGA, composite) count frames x frame_lines. */
+ * murm, DispHSTX's VGA, composite) count frames x frame_lines. */
 uint32_t frank_video_lines(void);
 uint32_t frank_video_frame_lines(void);
 uint32_t frank_video_late_lines(void);   /* lines the IRQ served after their DMA had started */

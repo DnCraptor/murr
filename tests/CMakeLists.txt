@@ -28,3 +28,9 @@ frank_lut_test(tmds_lut_test_small FRANK_HDMI_LUT_PAGES=1)
 # pico-amiga's setting: 4 pages of a 720-pixel picture, x1 / x2, no RGB555
 frank_lut_test(tmds_lut_test_amiga FRANK_VIDEO_MAX_W=800 FRANK_HDMI_LUT_PAGES=4 FRANK_HDMI_LUT_PIC_W=720
     FRANK_HDMI_LUT_SCALES=3 FRANK_HDMI_LUT_FORMATS=7)
+
+# VGA's PWM sub-samples (drivers/video/vga/vga_pwm.h, pico-speccy's test)
+add_executable(vga_pwm_test vga_pwm_test.c)
+target_include_directories(vga_pwm_test PRIVATE ${FRANK_SDK_DIR}/drivers/video/vga)
+target_compile_options(vga_pwm_test PRIVATE -Wall -Wextra -Werror)
+add_test(NAME vga_pwm COMMAND vga_pwm_test)

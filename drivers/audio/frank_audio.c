@@ -285,10 +285,13 @@ extern bool frank_video_dvi_forced(void) __attribute__((weak));
  * frank_hdmi_audio_* functions) in VGA and composite builds too, and with
  * them taken as the test, a VGA build offered HDMI as its sound and played
  * into nothing (frank-apple 2.00 on M2 VGA). */
+extern int frank_video_output(void) __attribute__((weak));
 static bool hdmi_audio_out(void) {
 #if FRANK_VIDEO_OUT_VGA || FRANK_VIDEO_OUT_COMPOSITE || FRANK_VIDEO_DVI
     return false;   /* FRANK_HDMI_DVI: the picture is DVI for good */
 #else
+    /* FRANK_VIDEO_OUT=auto: the image has HDMI, the pins may have found VGA */
+    if (frank_video_output && frank_video_output() != 0 /* FRANK_VIDEO_OUTPUT_HDMI */) return false;
     if (frank_video_dvi_forced && frank_video_dvi_forced()) return false;   /* DEL held at power-on */
     return frank_hdmi_audio_write != 0;
 #endif

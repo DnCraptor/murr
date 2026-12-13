@@ -24,6 +24,7 @@ console:
 usb: {native: host, pio_usb_dp: 28}   # "PIO-USB" USB-C socket, D- = GPIO29
 video:
   hdmi: {backend: pio, base: 32, clk: 38, data: 32, rgb_not_bgr: false, invert_pairs: false}
+  vga: {base: 32, probe: strict}   # the same pins through a VGA adapter; a strict probe (pico-amiga ZERO2)
 sd: {mode: spi, spi: 1, clk: 30, cmd: 31, dat0: 40, dat3: 43}
 audio:
   i2s: {data: 10, bclk: 11, lrck: 12, dac: PCM5102A module}
@@ -46,3 +47,4 @@ shared:
   - [console.uart, ps2.mouse]
   - [ps2, usb.pio_usb]
   - [audio.i2s, audio.pwm]
+  - [video.hdmi, video.vga]

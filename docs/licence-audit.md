@@ -16,6 +16,8 @@ where the table says "own → MIT": `drivers/video/pio/hdmi_pio.c` (GPL-3.0-or-l
 `drivers/video/vga_pio/vga_pio.c` (GPL-2.0-or-later, after vga-nextgen). vga_pio is a
 rewrite of the Murmulator's driver by another author, so its header may be the right one;
 hdmi_pio is the author's own. The author decides; nothing was changed here.
+(2026-12-13: `vga_pio.c` is gone, replaced by `drivers/video/vga/vga_scan.c`, MIT: the row
+below.)
 
 | Driver | Origin | Upstream licence | Header today | Verdict |
 |---|---|---|---|---|
@@ -26,6 +28,7 @@ hdmi_pio is the author's own. The author decides; nothing was changed here.
 | `xinput_host` | usb64 (Ryan Wendland) | MIT | MIT | MIT OK |
 | NES pad | pico-infonesPlus | GPL-3 | MIT | own → MIT |
 | VGA | pico-286 vga-nextgen (xrip) | MIT | MIT | MIT OK |
+| VGA `vga_scan`, `vga_pwm.h` (video-v2 phase 5) | vga-nextgen's design (MIT); pico-amiga `src/pico/video_vga.c`, pico-speccy `vga_pwm.h` / `vga_hstx.c` | MIT (vga-nextgen); GPL-3 (pico-amiga, pico-speccy) | MIT | own → MIT |
 | PS/2 unified driver | unknown | ? | GPL-2+ | own → MIT |
 | SDIO | SDIO_RP2350 (Rabbit Hole Computing) | MIT | MIT / GPL-3 wrapper | MIT OK (rewrap) |
 | SPI SD (`sdcard.c`, `pio_spi`) | Elehobica | BSD-2 | BSD | OK |

@@ -258,16 +258,20 @@
   },
   "gpio": {
    "10": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "11": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "12": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "13": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "14": [
     "ps2"
@@ -311,16 +315,20 @@
     "sd"
    ],
    "6": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "7": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "8": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "9": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ]
   },
   "id": "DV",
@@ -365,6 +373,10 @@
    [
     "audio.i2s",
     "audio.pwm"
+   ],
+   [
+    "video.hdmi",
+    "video.vga"
    ]
   ],
   "sources": [
@@ -382,6 +394,10 @@
     "data": 8,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "vga": {
+    "base": 6,
+    "probe": "strict"
    }
   }
  },
@@ -3294,28 +3310,36 @@
     "sd"
    ],
    "32": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "33": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "34": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "35": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "36": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "37": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "38": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "39": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "4": [
     "nespad"
@@ -3391,6 +3415,10 @@
    [
     "audio.i2s",
     "audio.pwm"
+   ],
+   [
+    "video.hdmi",
+    "video.vga"
    ]
   ],
   "sources": [
@@ -3410,6 +3438,10 @@
     "data": 32,
     "invert_pairs": false,
     "rgb_not_bgr": false
+   },
+   "vga": {
+    "base": 32,
+    "probe": "strict"
    }
   }
  },

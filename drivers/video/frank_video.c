@@ -3,12 +3,20 @@
  * 640x480 8-bit (frank_video_set_mode) on HDMI; on HSTX and the PIO LUT also
  * the catalogue of modes, the window and lines in the firmware's own format
  * (HSTX: the line builder in its IRQ; the LUT: lines composed on the video
- * core, frank_video_pump; the catalogue itself in the shared block near the
- * end).
+ * core, frank_video_pump; VGA through vga_scan: its line IRQ; the catalogue
+ * itself in the shared block near the end).
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: MIT
  */
+/* FRANK_VIDEO_OUT=auto: this copy's names prefixed (fvh_ here, fvv_ in
+ * frank_video_vga.c); frank_video_auto.c is the API */
+#if FRANK_VIDEO_AUTO
+#ifndef FRANK_VIDEO_SIDE
+#define FRANK_VIDEO_SIDE fvh_
+#endif
+#include "frank_video_rename.h"
+#endif
 #include "frank/video.h"
 
 #include <stdio.h>
@@ -28,8 +36,9 @@
 static bool dvi_forced;
 
 /* ---- the audio ring: one writer (the firmware), one reader (the line IRQ) ---- */
-/* not with murm (DVI only): no frank_hdmi_audio_*, so frank_audio has no HDMI */
-#if !FRANK_VIDEO_HDMI_MURM
+/* not with murm (DVI only): no frank_hdmi_audio_*, so frank_audio has no HDMI;
+ * not in auto's VGA copy (the HDMI copy's ring is the image's) */
+#if !FRANK_VIDEO_HDMI_MURM && !FRANK_VIDEO_AUTO_VGA
 
 /* frank_audio's ring storage when it is linked (one output plays at a time),
  * else this one */
@@ -105,16 +114,32 @@ static void __attribute__((unused)) catalogue_init(int vb) {   /* not on HSTX */
 static unsigned __attribute__((unused)) sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
 
 /* the back-ends that take the catalogue, the window and lines in the
- * firmware's own format: HSTX (the line builder in its IRQ) and the PIO LUT
- * (the lines built by frank_video_pump on the video core) */
-#define FRANK_VIDEO_LINES                                                                         \
-    (!FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && !FRANK_VIDEO_HDMI_MURM &&             \
+ * firmware's own format: HSTX (the line builder in its IRQ), the PIO LUT
+ * (the lines built by frank_video_pump on the video core) and VGA's
+ * vga_scan (its line IRQ) */
+#define FRANK_VIDEO_HDMI_LINES                                                                    \
+    (!FRANK_VIDEO_HDMI_MURM &&                                                                    \
      ((FRANK_VIDEO_HDMI_BACKEND_HSTX && !FRANK_VIDEO_USE_PIO && !FRANK_VIDEO_HDMI_LUT) || FRANK_VIDEO_HDMI_LUT))
+#define FRANK_VIDEO_LINES                                                                         \
+    ((FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN) ||                                             \
+     (!FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_OUT_COMPOSITE && FRANK_VIDEO_HDMI_LINES))
 #if FRANK_VIDEO_LINES
 /* ---- the line path's state, shared by those back-ends ---- */
 static frank_video_line_fn line_fn;
 static bool started;
+#if FRANK_VIDEO_AUTO && FRANK_VIDEO_HDMI_LINES
+/* auto: one side runs a boot, so the two copies share the frame palette
+ * (the HDMI copy defines it; 1 KB of SRAM) */
+#if FRANK_VIDEO_AUTO_VGA
+extern uint16_t frank_video_pal12[256], frank_video_pal12_next[256];
+#else
+uint16_t frank_video_pal12[256], frank_video_pal12_next[256];
+#endif
+#define pal12      frank_video_pal12
+#define pal12_next frank_video_pal12_next
+#else
 static uint16_t pal12[256], pal12_next[256];   /* the frame palette as 0x0RGB */
+#endif
 static volatile bool pal_pending;
 static frank_window_t window_next;
 static volatile bool win_pending;
@@ -132,41 +157,149 @@ static void __not_in_flash_func(rows_as_lines)(uint32_t row, uint32_t sub, frank
 }
 #endif
 
-#if FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_PIO
-/* ================= VGA through PIO: drivers/video/vga_pio, any pin base ================= */
-#include "vga_pio.h"
+#if FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN
+/* ================= VGA: vga_scan (drivers/video/vga), PIO or HSTX's PWM ================= */
+/* The catalogue's VGA rows, the window and lines like HSTX: the line IRQ
+ * (vga_scan's, on the core that called frank_video_start) builds the line
+ * after next from the line callback. What the firmware asks for while it
+ * runs (a palette, a window) is taken on the first blanking line. */
+#include "vga_scan.h"
 #include "hardware/pio.h"
+#ifndef FRANK_VIDEO_VGA_HSTX_PWM
+#define FRANK_VIDEO_VGA_HSTX_PWM 0
+#endif
+#define BE_VB (FRANK_VIDEO_VGA_HSTX_PWM ? FRANK_VB_VGA_HSTX : FRANK_VB_VGA_PIO)
 static void (*vsync_fn)(void);
-static const uint8_t *__not_in_flash_func(on_row)(uint32_t row) {
-    return row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
+
+static void __not_in_flash_func(get_line)(uint32_t row, uint32_t sub, frank_line_t *out) {
+    if (line_fn) line_fn(row, sub, out);
+    else rows_as_lines(row, sub, out);
 }
-static void __not_in_flash_func(on_vsync)(void) {
+
+/* the first blanking line, in the line IRQ */
+static void __not_in_flash_func(on_blank)(void) {
+    if (pal_pending) {
+        uint32_t *d = (uint32_t *)pal12;
+        const uint32_t *s = (const uint32_t *)pal12_next;
+        for (int i = 0; i < 128; i++) d[i] = s[i];
+        pal_pending = false;
+    }
+    if (win_pending) {
+        window = window_next;
+        vga_scan_set_window(&window);
+        win_pending = false;
+    }
     if (vsync_fn) vsync_fn();
 }
+
 static void cmd_video(const char *args) {
     (void)args;
-    printf("video: vga (pio) %dx%d, %lu frames, %lu FIFO stalls, line IRQ %lu us at most\n", mode_w, mode_h,
-           (unsigned long)vga_pio_frame_count, (unsigned long)vga_pio_stalls, (unsigned long)vga_pio_irq_max_us);
-    vga_pio_irq_max_us = 0;
+    static const char *const colour_name[] = {"solid", "checker", "dither", "dither4", "pwm"};
+    const frank_timing_t *t = &cur_timing;
+    const int c = vga_scan_colour();
+    printf("video: vga %s %s (%ux%u, %u lines, %lu.%03lu Hz), colour %s", vga_scan_transport() == VGA_SCAN_HSTX ? "hstx" : "pio",
+           frank_mode_name(cur_mode_id), t->h_active, t->v_active, frank_timing_v_total(t),
+           (unsigned long)frank_timing_refresh_mhz(t) / 1000, (unsigned long)frank_timing_refresh_mhz(t) % 1000,
+           c >= 0 && c <= FRANK_VGA_PWM ? colour_name[c] : "?");
+    if (vga_scan_pwm_k()) printf(" (k %d)", vga_scan_pwm_k());
+    printf(", frame %lu, late %lu, stalls %lu, line IRQ %lu us at most, %lu bytes\n", (unsigned long)vga_scan_frames,
+           (unsigned long)vga_scan_late, (unsigned long)vga_scan_stalls, (unsigned long)vga_scan_irq_max_us,
+           (unsigned long)vga_scan_mem_bytes());
+    vga_scan_irq_max_us = 0;
 }
+
 void frank_video_init(void) {
     extern void frank_console_add(const char *name, void (*fn)(const char *), const char *help);
-    frank_console_add("video", cmd_video, "the VGA counters: frames");
-    catalogue_init(FRANK_VB_VGA_PIO);
-    vga_pio_init(PIO_INSTANCE(FRANK_PIO_VIDEO), FRANK_VIDEO_VGA_BASE);
-    vga_pio_set_row_callback(on_row);
-    vga_pio_set_vsync_callback(on_vsync);
+    frank_console_add("video", cmd_video, "the VGA counters: frames, late lines, stalls, the line IRQ's time");
+    catalogue_init(BE_VB);
+    if (!vga_scan_init(FRANK_VIDEO_VGA_HSTX_PWM ? VGA_SCAN_HSTX : VGA_SCAN_PIO, PIO_INSTANCE(FRANK_PIO_VIDEO),
+                       FRANK_VIDEO_VGA_BASE))
+        panic("MURR video: no VGA on GPIO %d here", FRANK_VIDEO_VGA_BASE);
+    vga_scan_set_source(get_line, pal12);
+    vga_scan_set_blank_hook(on_blank);
+    if (!vga_scan_configure(&cur_timing)) panic("MURR video: VGA cannot make %s here", frank_mode_name(cur_mode_id));
+    vga_scan_set_window(&window);
 }
+
 void frank_video_set_vsync_callback(void (*fn)(void)) { vsync_fn = fn; }
-void frank_video_set_palette(const uint8_t *rgb, int stride) { vga_pio_set_palette(rgb, stride); }
+
+void frank_video_set_palette(const uint8_t *rgb, int stride) {
+    const absolute_time_t until = make_timeout_time_ms(100);   /* a stopped output must not hang the caller */
+    while (pal_pending && !time_reached(until)) tight_loop_contents();
+    for (int i = 0; i < 256; i++) {
+        const uint8_t *c = rgb + i * stride;
+        pal12_next[i] = (uint16_t)((c[0] >> 4) << 8 | (c[1] >> 4) << 4 | (c[2] >> 4));   /* 0x0RGB */
+    }
+    if (!started) {
+        memcpy(pal12, pal12_next, sizeof pal12);
+        return;
+    }
+    pal_pending = true;
+}
+
 void frank_video_set_dvi(bool dvi) { (void)dvi; }
-void frank_video_start(void) { vga_pio_start(); }
-uint32_t frank_video_frame_count(void) { return vga_pio_frame_count; }
+void frank_video_start(void) {
+    started = true;
+    vga_scan_start();
+}
+uint32_t frank_video_frame_count(void) { return vga_scan_frames; }
 const char *frank_video_backend(void) { return "vga"; }
 static bool backend_mode(int w, int h) {
-    if (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) return vga_pio_set_hires(false), true;
-    if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return vga_pio_set_hires(true), true;
-    return false;
+    if (!((w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) || (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H)))
+        return false;
+    frank_window_t ww;   /* the common mode's window: 640x480 at x1 or 320x240 at x2 */
+    window_whole(&ww);
+    ww.yscale = (uint8_t)(w == FRANK_VIDEO_HIRES_W ? 1 : 2);
+    set_window_now(&ww);
+    return true;
+}
+
+bool frank_video_set_vga_colour(int mode) { return vga_scan_set_colour(mode); }
+int frank_video_vga_colour(void) { return vga_scan_colour(); }
+void frank_video_set_vga_pwm_phase(int n) { vga_scan_set_pwm_phase(n); }
+
+/* ---- the catalogue on VGA: the hooks of the shared block below ---- */
+/* another row: the scanout stops, takes it, and restarts from line 0 */
+static bool be_set_timing(const frank_timing_t *m) {
+    if (!vga_scan_can(m)) return false;
+    frank_window_t w = window;   /* a fitted row keeps the window; another size starts whole */
+    if (m->h_active != cur_timing.h_active || m->v_active != cur_timing.v_active) {
+        memset(&w, 0, sizeof w);
+        w.w = (int16_t)m->h_active;
+        w.h = (int16_t)m->v_active;
+        w.yscale = 2;
+    }
+    if (!vga_scan_configure(m)) return false;
+    vga_scan_set_window(&w);
+    if (started) vga_scan_start();
+    return true;
+}
+static bool be_builder(void) { return true; }
+static void be_engage(void) {}
+/* the window into the scanout: now while it is stopped, else on the blank */
+static void be_window_applied(void) {
+    if (!started) {
+        vga_scan_set_window(&window);
+        return;
+    }
+    window_next = window;
+    win_pending = true;
+}
+static void be_set_aspect(bool wide) { (void)wide; }
+static bool be_audio_rate(uint32_t hz) {
+    (void)hz;
+    return false;   /* no sound over VGA */
+}
+static uint32_t __not_in_flash_func(be_lines)(void) { return vga_scan_lines(); }
+static uint32_t be_late(void) { return vga_scan_late; }
+static uint32_t be_stalls(void) { return vga_scan_stalls; }
+static uint32_t be_build_us(void) { return 0; }   /* the line IRQ builds: not counted */
+static uint32_t be_formats(void) { return vga_scan_formats(); }
+static bool be_pump(void) { return false; }
+static bool be_snap(bool on) { return !on; }
+static void *be_spare(uint32_t size) {
+    (void)size;
+    return NULL;
 }
 
 #elif FRANK_VIDEO_OUT_VGA
@@ -1673,7 +1806,7 @@ int frank_video_vb(void) {
 #elif FRANK_VIDEO_OUT_COMPOSITE
     return FRANK_VB_SOFTTV;
 #elif FRANK_VIDEO_OUT_VGA
-    return FRANK_VB_VGA_PIO;
+    return FRANK_VB_VGA_HSTX;   /* DispHSTX: its one mode */
 #else
     return FRANK_VB_PIO;   /* murm: hdmi_pio's scheme, DVI only */
 #endif
@@ -1761,8 +1894,30 @@ void frank_video_set_framebuffer(const uint8_t *fb) {
 void frank_video_set_composite_pal(bool pal) { (void)pal; }
 #endif
 
+#if !(FRANK_VIDEO_OUT_VGA && FRANK_VIDEO_VGA_SCAN)
+bool frank_video_set_vga_colour(int mode) {
+    (void)mode;
+    return false;
+}
+int frank_video_vga_colour(void) { return -1; }
+void frank_video_set_vga_pwm_phase(int n) { (void)n; }
+#endif
+
+/* the output of a fixed build (FRANK_VIDEO_OUT=auto: frank_video_auto.c's) */
+int frank_video_output(void) {
+#if FRANK_VIDEO_OUT_VGA
+    return FRANK_VIDEO_OUTPUT_VGA;
+#elif FRANK_VIDEO_OUT_COMPOSITE
+    return FRANK_VIDEO_OUTPUT_COMPOSITE;
+#else
+    return FRANK_VIDEO_OUTPUT_HDMI;
+#endif
+}
+int frank_video_probe(void) { return frank_video_output(); }
+bool frank_video_select_output(int output) { return output == frank_video_output(); }
+
 void __attribute__((noreturn)) __not_in_flash_func(frank_video_run)(void (*idle)(void)) {
-#if FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_VGA_PIO
+#if FRANK_VIDEO_OUT_VGA && !FRANK_VIDEO_VGA_SCAN
     vga_start(idle);   /* DispHSTX on this core, idle between its interrupts */
 #else
     frank_video_start();

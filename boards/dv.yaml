@@ -25,6 +25,7 @@ console:
 usb: {native: host}
 video:
   hdmi: {backend: pio, base: 6, clk: 6, data: 8, rgb_not_bgr: true, invert_pairs: true}
+  vga: {base: 6, probe: strict}   # the same pins through pico-amiga's VGA adapter; a strict probe (pico-amiga PICO_DV)
 sd: {mode: spi, spi: 1, clk: 5, cmd: 18, dat0: 19, dat3: 22}   # not an SPI block's pins: PIO SPI
 audio:
   i2s: {data: 26, bclk: 27, lrck: 28, dac: PCM5100A}
@@ -40,3 +41,4 @@ pio:
   i2s: 2
 shared:
   - [audio.i2s, audio.pwm]
+  - [video.hdmi, video.vga]

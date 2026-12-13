@@ -74,10 +74,9 @@ int main(void) {
                 }
             }
     CHECK(answered > 40, "only %d rows answered", answered);
-    /* the single-mode back-ends answer 640x480@60 only */
-    for (int m = 1; m < FRANK_MODE_COUNT; m++) { expect_none(m, FRANK_VB_PIO, 504); expect_none(m, FRANK_VB_VGA_HSTX, 504); }
+    /* the single-mode back-end answers 640x480@60 only */
+    for (int m = 1; m < FRANK_MODE_COUNT; m++) expect_none(m, FRANK_VB_PIO, 504);
     expect(FRANK_MODE_640x480_60, FRANK_VB_PIO, 504, 800, 525, 25200000);
-    expect(FRANK_MODE_640x480_60, FRANK_VB_VGA_HSTX, 252, 800, 525, 25200000);
     for (int vb = FRANK_VB_SOFTTV; vb <= FRANK_VB_TFT; vb++) expect_none(FRANK_MODE_640x480_60, vb, 504);
 
     /* the standard set (video-v2.md, "The timings") */
@@ -90,8 +89,38 @@ int main(void) {
         expect(FRANK_MODE_720x480_60, FRANK_VB_VGA_PIO, clocks[c], 824, 510, 25200000);
         expect(FRANK_MODE_720x576_50, FRANK_VB_HSTX, clocks[c], 832, 605, 25200000);
         expect(FRANK_MODE_720x576_50, FRANK_VB_PIO_LUT, clocks[c], 832, 605, 25200000);
-        expect(FRANK_MODE_720x576_50, FRANK_VB_VGA_PIO, clocks[c], 880, 614, 27000000);
+        expect(FRANK_MODE_720x576_50, FRANK_VB_VGA_PIO, clocks[c], 824, 611, 25200000);
+        expect(FRANK_MODE_640x480_50, FRANK_VB_VGA_PIO, clocks[c], 840, 512, 21000000);
         expect(FRANK_MODE_800x600_50, FRANK_VB_VGA_PIO, clocks[c], 1108, 628, 42000000);
+    }
+    /* VGA on HSTX (vga_scan's PWM): the same rows, at every clock */
+    for (unsigned c = 0; c < 4; c++) {
+        static const int vga_modes[] = {FRANK_MODE_640x480_60, FRANK_MODE_640x480_50, FRANK_MODE_720x480_60,
+                                        FRANK_MODE_720x576_50, FRANK_MODE_800x600_50, FRANK_MODE_800x600_60};
+        for (unsigned i = 0; i < sizeof vga_modes / sizeof vga_modes[0]; i++) {
+            frank_timing_t a, b;
+            const bool pa = frank_video_timing(vga_modes[i], FRANK_VB_VGA_PIO, clocks[c], &a);
+            const bool hb = frank_video_timing(vga_modes[i], FRANK_VB_VGA_HSTX, clocks[c], &b);
+            CHECK(pa && hb && a.pixel_hz == b.pixel_hz && frank_timing_h_total(&a) == frank_timing_h_total(&b),
+                  "%s at %u: VGA PIO and HSTX rows differ", frank_mode_name(vga_modes[i]), clocks[c]);
+            if (!pa) continue;
+            /* vga_scan: a line in words of four pixels, hsync first, the picture word-aligned */
+            CHECK(frank_timing_h_total(&a) % 4 == 0 && (a.h_sync + a.h_bp) % 4 == 0,
+                  "%s at %u: the line is not in words", frank_mode_name(vga_modes[i]), clocks[c]);
+            /* the PIO: a whole divider at the standard clocks (540's 27 / 36 MHz rows too) */
+            CHECK((clocks[c] * 1000000u) % a.pixel_hz == 0, "%s at %u: a fractional PIO divider",
+                  frank_mode_name(vga_modes[i]), clocks[c]);
+        }
+    }
+    {
+        int d = 0, k = 0;
+        CHECK(frank_vga_hstx_div(504000000, 21000000, &d, &k) && d == 4 && k == 6, "21 MHz at 504: %d / %d", d, k);
+        CHECK(frank_vga_hstx_div(252000000, 21000000, &d, &k) && d == 2 && k == 6, "21 MHz at 252: %d / %d", d, k);
+        CHECK(frank_vga_hstx_div(252000000, 25200000, &d, &k) && d == 2 && k == 5, "25.2 MHz at 252: %d / %d", d, k);
+        CHECK(frank_vga_hstx_div(378000000, 25200000, &d, &k) && d == 3 && k == 5, "25.2 MHz at 378: %d / %d", d, k);
+        CHECK(frank_vga_hstx_div(504000000, 42000000, &d, &k) && d == 4 && k == 3, "42 MHz at 504: %d / %d", d, k);
+        CHECK(frank_vga_hstx_div(540000000, 36000000, &d, &k) && d == 3 && k == 5, "36 MHz at 540: %d / %d", d, k);
+        CHECK(!frank_vga_hstx_div(504000000, 19890000, &d, &k), "19.89 MHz has no HSTX divider");
     }
     expect(FRANK_MODE_640x480_60, FRANK_VB_HSTX, 540, 856, 525, 27000000);
     expect(FRANK_MODE_640x480_50, FRANK_VB_HSTX, 540, 856, 646, 27000000);
