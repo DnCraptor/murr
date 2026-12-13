@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# frank-sdk — the common base of FRANK RP2350 firmware
+# MURR — the common base of RP2040/RP2350 firmware
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # https://github.com/rh1tech/murr
