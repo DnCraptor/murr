@@ -42,6 +42,13 @@ void hdmi_pio_load_palette(const uint8_t *rgb, int stride);
  * psxv_init(), or while the output runs: then from the next vblank (it waits
  * for it, a frame at most), the palette table remade for the mode. */
 void hdmi_pio_set_hires(bool on);
+/* frank-sdk: 640x480 as 320 indices a line, rows 0..479, each index two
+ * output pixels of the two colours hdmi_pio_load_pairs gave it (frank-dos) */
+void hdmi_pio_set_pairs(bool on);
+/* the pairs mode's 256 entries: entry i shows rgb_a[i] then rgb_b[i] (RGB
+ * triplets, stride bytes apart); from the next vblank after
+ * hdmi_pio_show_palette() */
+void hdmi_pio_load_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride);
 void hdmi_pio_show_palette(void);
 int hdmi_pio_palette_pending(void);
 
