@@ -69,13 +69,6 @@ cd mcp && python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 | `frank_input` | `frank/input.h` | USB host (native or PIO-USB), PS/2, NES pads |
 | `frank_link` | `frank/link.h` | the Next's master-slave link |
 
-## Status
-
-Verified on FRANK Next: the platform, HDMI picture and sound, SDIO, the TLV320 at
-44.1 kHz, the recovery path. Built and linted for every board, not yet run on hardware:
-M1, M2, FZ, FN, Z0, PC; VGA, composite, PWM audio, PS/2, NES pad, USB host, the link
-(the Next's slave is not on USB on the bench).
-
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Third-party code keeps its own licence (listed there).
