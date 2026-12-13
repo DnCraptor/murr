@@ -31,6 +31,12 @@
  * (five ones in ten bits): a doubled pixel balances against its complement,
  * two different neighbours cannot. Each channel is the nearest level such a
  * symbol decodes to (bal_sym).
+ *
+ * frank-sdk, the pairs mode (hdmi_pio_set_pairs, frank-dos's HDMI driver): a
+ * line's own 320 indices, each two output pixels of any two colours the
+ * firmware gave that entry (hdmi_pio_load_pairs). The two symbols of an entry
+ * are chosen as a DC-balanced pair (balance_pair), values moved by the
+ * fewest steps that make them so.
  */
 
 #include "hdmi_pio.h"
@@ -48,6 +54,12 @@
 #include "pico.h"
 #include "../pio_video_compat.h"
 #include "../hdmi_lane_order.h"
+
+/* FRANK_VIDEO_PAIRS=1 (frank-dos): the pairs mode (hdmi_pio_set_pairs); off, its
+ * 4 KB table and code are left out */
+#ifndef FRANK_VIDEO_PAIRS
+#define FRANK_VIDEO_PAIRS 0
+#endif
 
 #if !FRANK_TMDS_SIDESET
 #error "hdmi_pio: explicit TMDS mapping requires six contiguous data pins; use HSTX or murm"
@@ -132,7 +144,12 @@ static volatile int stage_pending;
 /* the hi-res mode: the first 16 colours in balanced symbols; the rows (a line
  * is made two ahead of the one being sent: four buffers) */
 static bool hires;
+static bool pairs;
 static uint64_t stage_hi[16];
+#if FRANK_VIDEO_PAIRS
+/* the pairs mode: an entry's two pixels, staged by the firmware */
+static uint64_t stage_pr[256][2];
+#endif
 static uint16_t bal_sym[256]; /* 8-bit level -> the nearest DC-balanced data symbol */
 static uint16_t hi_rows[4][ROW_PIXELS] __attribute__((aligned(4)));
 
@@ -330,6 +347,17 @@ static void make_balanced(void) {
     }
 }
 
+#if FRANK_VIDEO_PAIRS
+/* the pairs mode's table: the staged entries as they are */
+static void __not_in_flash_func(set_pr)(void) {
+    for (int i = 0; i < 256; i++) {
+        uint64_t *c = (uint64_t *)&pal_tab[i * 4];
+        c[0] = stage_pr[i][0];
+        c[1] = stage_pr[i][1];
+    }
+}
+#endif
+
 /* the hi-res palette: entry a << 4 | b, the two pixels side by side */
 static void __not_in_flash_func(set_pairs)(void) {
     for (int i = 0; i < 256; i++) {
@@ -343,15 +371,20 @@ static void __not_in_flash_func(set_pairs)(void) {
  * the palette table remade for the mode (pairs of the first 16, or all 256)
  * from what was loaded last: a text screen and a 320x240 game in one run */
 static volatile bool running;
-static volatile int hires_want = -1;
-void hdmi_pio_set_hires(bool on) {
+static volatile int hires_want = -1;   /* 0 320x240, 1 hi-res, 2 pairs */
+static void set_mode_want(int m) {
     if (!running) {
-        hires = on;
+        hires = m == 1;
+        pairs = m == 2;
         return;
     }
-    hires_want = on;
+    hires_want = m;
     while (hires_want >= 0) tight_loop_contents();   /* (a frame at most) */
 }
+void hdmi_pio_set_hires(bool on) { set_mode_want(on ? 1 : 0); }
+#if FRANK_VIDEO_PAIRS
+void hdmi_pio_set_pairs(bool on) { set_mode_want(on ? 2 : 0); }
+#endif
 
 /* 640 8-bit pixels to 320 indices of pairs (the first 16 colours) */
 static void __not_in_flash_func(convert_row_hires)(uint16_t *dst, const uint8_t *src) {
@@ -431,10 +464,12 @@ static void __not_in_flash_func(prepare_line)(uint32_t line, uint32_t slot) {
     } else {
         set_block(&b[1], dvi_now ? isl_dvi[vs] : isl_null[vs], ISLAND_ENTRIES, ctrl_quiet);
     }
-    if (!blank && hires) {
+    if (!blank && (hires || pairs)) {
         uint16_t *row = hi_rows[line & 3];
         const uint8_t *src = row_cb ? row_cb(line) : NULL;
-        if (src)
+        if (src && pairs)
+            convert_row(row, src);
+        else if (src)
             convert_row_hires(row, src);
         else
             for (int i = 0; i < ROW_PIXELS; i++) row[i] = 0;
@@ -474,11 +509,17 @@ static void __not_in_flash_func(dma_irq)(void) {
     if (line == ACTIVE_LINES + 1) {
         psxv_frame_count++;
         if (hires_want >= 0) { /* a mode change (hdmi_pio_set_hires): its palette table with it */
-            hires = hires_want;
+            hires = hires_want == 1;
+            pairs = hires_want == 2;
             hires_want = -1;
             stage_pending = 1;
         }
         if (stage_pending) { /* the palette staged by core 0 */
+#if FRANK_VIDEO_PAIRS
+            if (pairs)
+                set_pr();
+            else
+#endif
             if (hires)
                 set_pairs();
             else
@@ -518,6 +559,91 @@ void hdmi_pio_load_palette(const uint8_t *rgb, int stride) {
         if (i < 16) stage_hi[i] = ser3(bal_sym[c[2]], bal_sym[c[1]], bal_sym[c[0]]);
     }
 }
+
+#if FRANK_VIDEO_PAIRS
+/* ---- the pairs mode's entries (frank-dos's HDMI driver) ---- */
+
+/* TMDS symbols as the PicoDVI table has them: bit 8 set for XOR, bit 9 for
+ * XNOR. Sent with its data bits (0-7) flipped the symbol is the DC
+ * complement; receivers take both. */
+static uint16_t tmds_encode(uint8_t d8) {
+    int s1 = __builtin_popcount(d8);
+    uint32_t xnor = s1 > 4 || (s1 == 4 && !(d8 & 1));
+    uint16_t q = d8 & 1;
+    for (int i = 1; i < 8; i++)
+        q |= (((q >> (i - 1)) ^ (d8 >> i) ^ xnor) & 1) << i;
+    return q | (xnor ? 1u << 9 : 1u << 8);
+}
+
+/* ones minus zeros of a 10-bit symbol */
+static inline int disparity(uint16_t sym) {
+    return 2 * __builtin_popcount(sym & 0x3ff) - 10;
+}
+
+/* the value nearest to v whose symbol has a disparity of size 2k, by k
+ * (0..4): made once at first use from the encoder */
+static uint8_t near_val[256][5];
+static bool near_made;
+static void make_near(void) {
+    static uint8_t have[5][256];   /* (static: 1.3 KB is too much for a small stack) */
+    for (int k = 0; k < 5; k++)
+        for (int v = 0; v < 256; v++) have[k][v] = 0;
+    for (int v = 0; v < 256; v++) {
+        int d = disparity(tmds_encode((uint8_t)v));
+        have[(d < 0 ? -d : d) / 2][v] = 1;
+    }
+    for (int k = 0; k < 5; k++)
+        for (int v = 0; v < 256; v++) {
+            int d = 0;
+            while (!(v - d >= 0 && have[k][v - d]) && !(v + d < 256 && have[k][v + d]) && d < 256) d++;
+            near_val[v][k] = (uint8_t)(v - d >= 0 && have[k][v - d] ? v - d : v + d < 256 ? v + d : v);
+        }
+    near_made = true;
+}
+
+static inline int near_dist(int v, int k) {
+    int x = near_val[v][k];
+    return x > v ? x - v : v - x;
+}
+
+/* Two pixels of a lane as an exactly DC-balanced pair. A colour against
+ * itself is the symbol and its complement; two values balance only when
+ * their symbols' disparities are equal in size: where they are not, the
+ * values move by the fewest steps that make them so. */
+static void balance_pair(uint8_t va, uint8_t vb, uint16_t *a, uint16_t *b) {
+    uint16_t sa = tmds_encode(va);
+    if (va == vb) {
+        *a = sa;
+        *b = sa ^ 0xff;
+        return;
+    }
+    int best = 0;
+    for (int k = 1; k < 5; k++)
+        if (near_dist(va, k) + near_dist(vb, k) < near_dist(va, best) + near_dist(vb, best))
+            best = k;
+    sa = tmds_encode(near_val[va][best]);
+    uint16_t sb = tmds_encode(near_val[vb][best]);
+    if (disparity(sa) + disparity(sb) != 0)
+        sb ^= 0xff; /* -d(s) == d(s ^ 0xff) */
+    *a = sa;
+    *b = sb;
+}
+
+void hdmi_pio_load_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride) {
+    /* never waits (see frank_video_set_pairs): a newer table replaces a pending one */
+    stage_pending = 0;
+    if (!near_made) make_near();
+    for (int i = 0; i < 256; i++) {
+        const uint8_t *a = rgb_a + i * stride, *b = rgb_b + i * stride;
+        uint16_t ra, rb, ga, gb, ba, bb;
+        balance_pair(a[0], b[0], &ra, &rb);
+        balance_pair(a[1], b[1], &ga, &gb);
+        balance_pair(a[2], b[2], &ba, &bb);
+        stage_pr[i][0] = ser3(ba, ga, ra);
+        stage_pr[i][1] = ser3(bb, gb, rb);
+    }
+}
+#endif
 
 void hdmi_pio_show_palette(void) {
     __dmb();

@@ -49,6 +49,16 @@ extern "C" {
 #define FRANK_VIDEO_HIRES_H 480
 /* colours the PIO back-end shows in the hi-res mode: indices are taken & 15 */
 #define FRANK_VIDEO_HIRES_PIO_COLOURS 16
+/* the pairs mode (frank_video_set_mode(320, 480)): 640x480, each row 320
+ * indices, each index two output pixels: the two colours its entry has
+ * (frank_video_set_pairs). Every colour on both HDMI back-ends (on PIO each
+ * entry's pair is sent DC-balanced, its values moved a step or two where
+ * they must). frank-dos's VGA renderers: text cells, EGA's 640 pixels and
+ * doubled 320-pixel modes in one table. HDMI only, and only in a firmware
+ * built with FRANK_VIDEO_PAIRS=1 (its target's compile definitions): it costs
+ * 2 KB of SRAM on HSTX, 4 KB on PIO. */
+#define FRANK_VIDEO_PAIRS_W 320
+#define FRANK_VIDEO_PAIRS_H 480
 
 /* Source row 0..239 (each shown on two output lines), or NULL for black; in
  * the hi-res mode row 0..479 of 640 pixels, each on one line.
@@ -78,6 +88,11 @@ void frank_video_set_framebuffer(const uint8_t *fb);
 void frank_video_set_vsync_callback(void (*fn)(void));
 /* 256 RGB triplets, `stride` bytes apart; shown from the next vertical blank */
 void frank_video_set_palette(const uint8_t *rgb, int stride);
+/* The pairs mode's 256 entries: entry i shows rgb_a[i] then rgb_b[i] (RGB
+ * triplets, `stride` bytes apart); shown from the next vertical blank. Never
+ * waits (callable from an interrupt on the video core): a newer table
+ * replaces one not shown yet. A no-op where there is no pairs mode. */
+void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int stride);
 /* DVI: no HDMI data islands, preambles or guard bands, so no sound over HDMI
  * (for sinks that refuse the packets); the timing unchanged. Default true:
  * the picture starts as DVI, which every monitor shows; false is HDMI with

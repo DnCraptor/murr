@@ -246,7 +246,12 @@ static inline void __scratch_x("") set_dma_size(dma_channel_hw_t *ch, uint32_t s
 
 static void __scratch_x("") hstx_resync(void)
 {
-    // 1. Abort DMA chains
+    // 1. Abort DMA chains. PING and PONG chain to each other: their EN bits
+    // off first (RP2350-E5: an abort of a channel another one chains into can
+    // leave it running or retriggered; then no IRQ ever came again and the
+    // picture was gone for good, frank-dos under load), on again below.
+    hw_clear_bits(&dma_hw->ch[DMACH_PING].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+    hw_clear_bits(&dma_hw->ch[DMACH_PONG].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
     dma_channel_abort(DMACH_PING);
     dma_channel_abort(DMACH_PONG);
 
@@ -290,6 +295,8 @@ static void __scratch_x("") hstx_resync(void)
     ch_pong->transfer_count = vblank_line_vsync_off_len;
 
     // 7. Re-enable HSTX then start DMA
+    hw_set_bits(&dma_hw->ch[DMACH_PING].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+    hw_set_bits(&dma_hw->ch[DMACH_PONG].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
     hstx_ctrl_hw->csr |= HSTX_CTRL_CSR_EN_BITS;
     dma_channel_start(DMACH_PING);
 }
