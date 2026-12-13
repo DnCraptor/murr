@@ -1,6 +1,6 @@
 # {{NAME}}
 
-{{DESCRIPTION}} — firmware for the FRANK RP2350 boards ({{BOARDS}}), built on frank-sdk
+{{DESCRIPTION}} — firmware for the RP2040/RP2350 boards ({{BOARDS}}), built on MURR
 (the `frank-sdk/` submodule: board files, platform, drivers, docs, MCP servers).
 
 ## How to work here

@@ -1,7 +1,7 @@
 [project]
 name = "frank-mcp"
 version = "0.1.0"
-description = "frank-sdk's MCP servers and bench CLI for the FRANK RP2350 boards"
+description = "MURR (frank-sdk): MCP servers and bench CLI for RP2040/RP2350 boards"
 requires-python = ">=3.11"
 dependencies = ["mcp>=2.3", "pyserial>=3.5", "pyyaml>=6"]
 license = "MIT"

@@ -1,5 +1,5 @@
 #
-# frank-sdk — the common base of FRANK RP2350 firmware
+# MURR (frank-sdk) — the common base of RP2040/RP2350 firmware
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # https://github.com/rh1tech/murr
@@ -37,6 +37,8 @@ jobs:
             tools/check-attribution.sh --range "$PR_BASE..$PR_HEAD"
           elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
             tools/check-attribution.sh --range "$AFTER"   # a new branch: its whole history
+          elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            tools/check-attribution.sh --range "$AFTER"   # a force-push: the old tip is gone, the whole history
           else
             tools/check-attribution.sh --range "$BEFORE..$AFTER"
           fi
