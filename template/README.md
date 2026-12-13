@@ -2,7 +2,7 @@
 
 {{DESCRIPTION}}
 
-Boards: {{BOARDS}}. Built on [murr](https://github.com/rh1tech/murr) (frank-sdk).
+Boards: {{BOARDS}}. Built on [MURR](https://github.com/rh1tech/murr) (frank-sdk).
 
 ## Build
 

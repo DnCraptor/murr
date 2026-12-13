@@ -1,4 +1,4 @@
-# murr
+# MURR
 
 Inside the tree it is still called frank-sdk: the submodule path, CMake, the C API, the
 MCP servers and the docs all keep that name.
