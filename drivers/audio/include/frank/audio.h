@@ -62,6 +62,14 @@ uint32_t frank_audio_consumed(void);   /* frames played so far: the real rate */
 /* 0 (full) .. 16 (silent): a right shift on every sample */
 void frank_audio_set_volume(unsigned shift);
 
+/* Before frank_audio_init: the I2S DAC's and the PWM pins somewhere other than
+ * the board file says (a module that moves them: pico-amiga's WS variants put
+ * GPIO 26-28 on 40-42). A negative pin keeps the board's. LRCK is BCLK + 1, or
+ * BCLK - 1 (the clocks swapped); I2S above GPIO 31 moves its PIO's window to 16.
+ * FRANK_AUDIO_DMA_FRAMES (64..512, 256 by default) is the DMA block of both, the
+ * latency they add twice over. */
+void frank_audio_set_pins(int i2s_data, int i2s_bclk, int i2s_lrck, int pwm_left, int pwm_right);
+
 #ifdef __cplusplus
 }
 #endif

@@ -45,7 +45,12 @@
 /* Maximum DMA transfer size in 32-bit words (stereo frames). frank-castle
  * transfers 441 (10 ms at 44.1 kHz, src/psyz_rp2350/audio.c); was 1536 for
  * Heretic's OPL rate, 8 KB of SRAM this port needs elsewhere. */
-#define DMA_BUFFER_MAX_SAMPLES 256 /* frank-quake2: 256-frame transfers */
+/* frank-quake2: 256-frame transfers. FRANK_AUDIO_DMA_FRAMES (64..512, a power
+ * of two) sets it: half the SRAM and the latency at 128 (pico-amiga) */
+#ifndef FRANK_AUDIO_DMA_FRAMES
+#define FRANK_AUDIO_DMA_FRAMES 256
+#endif
+#define DMA_BUFFER_MAX_SAMPLES FRANK_AUDIO_DMA_FRAMES
 
 /* Each buffer aligned to its size, and each channel's reads wrapped at it
  * (channel_config_set_ring below): the IRQ puts a channel back at its
@@ -56,7 +61,17 @@
  * FRANK_I2S_BUFFER_SECTION puts them in a section of the firmware's (the
  * alignment's padding is SRAM it may not have). */
 #define DMA_BUFFER_BYTES (DMA_BUFFER_MAX_SAMPLES * 4)
+#if FRANK_AUDIO_DMA_FRAMES == 64
+#define DMA_BUFFER_RING_BITS 8
+#elif FRANK_AUDIO_DMA_FRAMES == 128
+#define DMA_BUFFER_RING_BITS 9
+#elif FRANK_AUDIO_DMA_FRAMES == 256
 #define DMA_BUFFER_RING_BITS 10
+#elif FRANK_AUDIO_DMA_FRAMES == 512
+#define DMA_BUFFER_RING_BITS 11
+#else
+#error "frank-sdk: FRANK_AUDIO_DMA_FRAMES is 64, 128, 256 or 512"
+#endif
 _Static_assert((1u << DMA_BUFFER_RING_BITS) == DMA_BUFFER_BYTES, "frank-sdk: the DMA ring is one buffer");
 #ifdef FRANK_I2S_BUFFER_SECTION
 #define DMA_BUFFER_PLACE __attribute__((section(FRANK_I2S_BUFFER_SECTION)))
@@ -106,6 +121,14 @@ void i2s_init(i2s_config_t *config) {
     gpio_set_drive_strength(config->data_pin, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_drive_strength(config->clock_pin_base, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_drive_strength(config->clock_pin_base + 1, GPIO_DRIVE_STRENGTH_12MA);
+
+#if !PICO_RP2040
+    /* pins above GPIO 31 (the RP2350B's 40-42 on a WS module): the PIO's
+     * window moves to 16, which its other programs must share */
+    if ((config->data_pin >= 32 || config->clock_pin_base + 1 >= 32) && pio_get_gpio_base(audio_pio) != 16 &&
+        pio_set_gpio_base(audio_pio, 16) != PICO_OK)
+        printf("I2S: pins above 31, and the PIO's window cannot move to 16\n");
+#endif
 
     /* Claim a state machine on PIO1 */
     audio_sm = pio_claim_unused_sm(audio_pio, true);
@@ -405,7 +428,8 @@ void i2s_decrease_volume(i2s_config_t *config) {
 /*==========================================================================
  * DMA IRQ handler -- re-arms the completed channel for ping-pong
  *==========================================================================*/
-static void audio_dma_irq_handler(void) {
+/* in RAM: it runs every block (2 ms at 64 frames and 31.3 kHz), beside a busy XIP cache */
+static void __not_in_flash_func(audio_dma_irq_handler)(void) {
     uint32_t ints = dma_hw->ints1;
     uint32_t mask = 0;
     if (dma_channel_a >= 0) mask |= (1u << dma_channel_a);
