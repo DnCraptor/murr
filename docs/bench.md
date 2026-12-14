@@ -34,6 +34,11 @@ Never ask anyone to press BOOTSEL. If a load fails verify with noisy reads, see
 `~C help~` lists a firmware's commands. Built in: `clocks`, `mem`, `psram`, `bootinfo`,
 `crumb`, `prof`, `core1`. Magic words anywhere in the stream: `~BOOT~`, `~RST~`, `~VERB~`, `~PROF~`.
 
+Files on the card (a firmware with `frank_sd_mount()`): `frank put NA LOCAL /PATH` and
+`frank get NA /PATH LOCAL` (`~C put PATH SIZE~`, `~C get PATH~`: folders made, checked by
+a sum). Commands go out 16 bytes at a time: a UART console (a HID build's, through the
+probe) has a 32-byte FIFO and no flow control, and a longer line written at once lost its tail.
+
 ## Watch
 
 - `frank watch DIR`: two frames 10 s apart: *changing*, *frozen* (identical: a hang) or *black*.
