@@ -58,6 +58,18 @@ static volatile uint8_t gp_is_pad[CFG_TUH_HID], gp_xinput_on[CFG_TUH_DEVICE_MAX 
 static volatile int8_t gp_hid_axes[CFG_TUH_HID][4];
 static volatile int8_t gp_xinput_axes[CFG_TUH_DEVICE_MAX + 1][4];
 
+/* the last report of each interface, for the "keys" command (usbhid_report) */
+static uint8_t hid_daddr[CFG_TUH_HID];     /* its device; 0: none */
+static uint8_t rx_armed[CFG_TUH_HID];      /* the mount's receive request was taken */
+static uint32_t rx_rearm[CFG_TUH_HID];     /* requests made again (usbhid_task) */
+static uint32_t rx_mount_ms[CFG_TUH_HID];  /* when it was mounted */
+static uint16_t rx_kicked[CFG_TUH_HID];    /* toggles tried while it was silent */
+bool usbhid_log_reports;                   /* every new report of a non-boot interface printed */
+static uint32_t rx_count[CFG_TUH_HID];
+static uint8_t rx_last[CFG_TUH_HID][12];
+static uint8_t rx_len[CFG_TUH_HID];
+
+
 // Previous keyboard report for detecting key changes
 static hid_keyboard_report_t prev_kbd_report = { 0, 0, {0} };
 
@@ -291,6 +303,8 @@ static inline int is_dualsense(uint16_t vid, uint16_t pid) { return vid == 0x054
 static inline int is_f710_dinput(uint16_t vid, uint16_t pid) { return vid == 0x046D && pid == 0xC219; }
 static inline int is_gp_2563_0575(uint16_t vid, uint16_t pid) { return vid == 0x2563 && pid == 0x0575; }
 static inline int is_gp_feed_2320(uint16_t vid, uint16_t pid) { return vid == 0xFEED && pid == 0x2320; }
+// HORIPAD for Switch (and its SNES-style clones): the 2563:0575 order, no report id
+static inline int is_gp_0f0d_00c1(uint16_t vid, uint16_t pid) { return vid == 0x0F0D && pid == 0x00C1; }
 // DragonRise "Game Stick Lite": announces boot keyboard/mouse, sends joystick reports
 static inline int is_gp_0810_0001(uint16_t vid, uint16_t pid) { return vid == 0x0810 && pid == 0x0001; }
 
@@ -381,6 +395,13 @@ static uint32_t decode_2563_0575(uint8_t const *r, uint16_t len) {
            BIT(r[0], 0x20, GP_R1) | BIT(r[1], 0x01, GP_SELECT) | BIT(r[1], 0x02, GP_START);
 }
 
+// 0F0D:00C1: the same, plus ZL ZR in byte 0 and L3 R3 HOME in byte 1
+static uint32_t decode_0f0d_00c1(uint8_t const *r, uint16_t len) {
+    if (len < 7) return 0;
+    return decode_2563_0575(r, len) | BIT(r[0], 0x40, GP_L2) | BIT(r[0], 0x80, GP_R2) |
+           BIT(r[1], 0x04, GP_L3) | BIT(r[1], 0x08, GP_R3) | BIT(r[1], 0x10, GP_HOME);
+}
+
 // FEED:2320, report id 7 stripped: LX LY RX RY, hat, A B Y X L R, SELECT START
 static uint32_t decode_feed_2320(uint8_t const *r, uint16_t len) {
     if (len < 7) return 0;
@@ -420,6 +441,9 @@ static int process_vendor_gamepad(uint8_t instance, uint8_t const *report, uint1
         }
     } else if (is_gp_2563_0575(vid, pid)) {
         gp_hid[instance] = decode_2563_0575(report, len);
+        if (len >= 7) set_axes(instance, report[3], report[4], report[5], report[6]);
+    } else if (is_gp_0f0d_00c1(vid, pid)) {
+        gp_hid[instance] = decode_0f0d_00c1(report, len);
         if (len >= 7) set_axes(instance, report[3], report[4], report[5], report[6]);
     } else if (is_gp_feed_2320(vid, pid)) {
         if (len >= 8 && report[0] == 0x07) {
@@ -637,7 +661,8 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
     hid_info[instance].pid = pid;
     gp_hid[instance] = 0;
     gp_is_pad[instance] = is_dualshock4(vid, pid) || is_dualsense(vid, pid) || is_f710_dinput(vid, pid) ||
-                          is_gp_2563_0575(vid, pid) || is_gp_feed_2320(vid, pid) || is_gp_0810_0001(vid, pid);
+                          is_gp_2563_0575(vid, pid) || is_gp_feed_2320(vid, pid) || is_gp_0810_0001(vid, pid) ||
+                          is_gp_0f0d_00c1(vid, pid);
 
     // Generic pads: the layout from the descriptor
     if (instance < CFG_TUH_HID) {
@@ -694,9 +719,15 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
     if (is_gp_0810_0001(vid, pid) && itf_protocol != HID_ITF_PROTOCOL_NONE)
         tuh_hid_set_protocol(dev_addr, instance, HID_PROTOCOL_REPORT);
 
-    // Request to receive reports
-    if (!tuh_hid_receive_report(dev_addr, instance)) {
-        // Failed to request report
+    // Request to receive reports (usbhid_task asks again if it was not taken)
+    bool armed = tuh_hid_receive_report(dev_addr, instance);
+    if (instance < CFG_TUH_HID) {
+        hid_daddr[instance] = dev_addr;
+        rx_mount_ms[instance] = to_ms_since_boot(get_absolute_time());
+        rx_kicked[instance] = 0;
+        rx_armed[instance] = armed;
+        rx_rearm[instance] = 0;
+        rx_count[instance] = 0;
     }
 }
 
@@ -704,6 +735,7 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
     uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
     if (instance < CFG_TUH_HID) {
+        hid_daddr[instance] = 0;
         gp_hid[instance] = gp_is_pad[instance] = 0;
         memset((void *)gp_hid_axes[instance], 0, 4);
         memset(&pad_layout[instance], 0, sizeof(pad_layout[instance])); // the slot is reused
@@ -724,6 +756,17 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
 // Invoked when report is received
 void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *report, uint16_t len) {
     uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
+    if (instance < CFG_TUH_HID && report) {
+        if (usbhid_log_reports && itf_protocol == HID_ITF_PROTOCOL_NONE &&
+            (len != rx_len[instance] || memcmp(rx_last[instance], report, rx_len[instance]))) {
+            printf("hid %u %04X:%04X:", instance, hid_info[instance].vid, hid_info[instance].pid);
+            for (int b = 0; b < len && b < 16; b++) printf(" %02X", report[b]);
+            printf("\n");
+        }
+        rx_count[instance]++;
+        rx_len[instance] = (uint8_t)(len < sizeof rx_last[0] ? len : sizeof rx_last[0]);
+        memcpy(rx_last[instance], report, rx_len[instance]);
+    }
 
     // zero-length reports are legal idle traffic on some receivers
     if (!report || !len) {
@@ -888,10 +931,54 @@ void tuh_hid_get_report_complete_cb(uint8_t dev_addr, uint8_t idx, uint8_t repor
     kbd_report(idx, (hid_keyboard_report_t const *)r);
 }
 
+/* An interface with no receive request in flight (the one at mount not
+ * taken, or one lost) is asked again: its reports never came otherwise. */
+/* A pad that has sent nothing since it was mounted: its request asked again
+ * on the other data toggle, every RX_TOGGLE_MS, until a report comes (the
+ * controller drops a wrong-toggle packet without a word: a device starting
+ * on DATA1 is never heard otherwise). Pads only, by their descriptor: a
+ * keyboard sends nothing until a key, and is left alone. */
+#define RX_TOGGLE_MS 500u
+extern bool hcd_rp2040_in_toggle(uint8_t dev_addr, uint8_t ep_addr) __attribute__((weak));
+
+static bool is_pad_interface(int i) {
+    if (pad_layout[i].use) return true;
+    for (uint8_t r = 0; r < hid_info[i].report_count && r < MAX_REPORT; r++)
+        if (hid_info[i].report_info[r].usage_page == HID_USAGE_PAGE_DESKTOP &&
+            (hid_info[i].report_info[r].usage == HID_USAGE_DESKTOP_GAMEPAD ||
+             hid_info[i].report_info[r].usage == HID_USAGE_DESKTOP_JOYSTICK))
+            return true;
+    return false;
+}
+
+static void rx_toggle_silent(void) {
+    if (!hcd_rp2040_in_toggle) return;
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    for (int i = 0; i < CFG_TUH_HID; i++) {
+        uint8_t d = hid_daddr[i];
+        if (!d || rx_count[i] || now - rx_mount_ms[i] < RX_TOGGLE_MS * (1u + rx_kicked[i])) continue;
+        if (tuh_hid_interface_protocol(d, (uint8_t)i) != HID_ITF_PROTOCOL_NONE || !is_pad_interface(i)) continue;
+        if (hcd_rp2040_in_toggle(d, tuh_hid_ep_in(d, (uint8_t)i)) && !rx_kicked[i])
+            printf("USB pad %04X:%04X silent: asking on the other data toggle\n", hid_info[i].vid, hid_info[i].pid);
+        if (rx_kicked[i] < 65535) rx_kicked[i]++;
+    }
+}
+
+static void rx_rearm_idle(void) {
+    rx_toggle_silent();
+    for (int i = 0; i < CFG_TUH_HID; i++) {
+        uint8_t d = hid_daddr[i];
+        if (d && tuh_hid_mounted(d, (uint8_t)i) && tuh_hid_receive_ready(d, (uint8_t)i) &&
+            tuh_hid_receive_report(d, (uint8_t)i))
+            rx_rearm[i]++;
+    }
+}
+
 void usbhid_task(void) {
     // Process USB events
     usbhid_task_calls++;
     tuh_task();
+    rx_rearm_idle();
     kbd_state_ask();
     enum_watchdog();
 }
@@ -931,6 +1018,84 @@ void usbhid_get_mouse_state(usbhid_mouse_state_t *state) {
         cumulative_dy = 0;
         cumulative_wheel = 0;
         mouse_has_motion = 0;
+    }
+}
+
+/* The connected pads in the order they appeared, for firmware that gives
+ * each its own player: a slot holds a source (HID instance i: i; XInput
+ * device d: 0x100 | d) or -1. A pad keeps its slot while others come and
+ * go; a new one takes the first free slot. Kept up to date by the calls
+ * below (main loop, the same core as tuh_task). */
+static int16_t pad_slot[USBHID_PAD_SLOTS] = {-1, -1, -1, -1};
+
+static bool pad_present(int s) { return s & 0x100 ? gp_xinput_on[s & 0xff] != 0 : gp_is_pad[s] != 0; }
+
+static void pad_slots_update(void) {
+    for (int k = 0; k < USBHID_PAD_SLOTS; k++)
+        if (pad_slot[k] >= 0 && !pad_present(pad_slot[k])) pad_slot[k] = -1;
+    for (int s = 0; s < CFG_TUH_HID + CFG_TUH_DEVICE_MAX + 1; s++) {
+        int src = s < CFG_TUH_HID ? s : 0x100 | (s - CFG_TUH_HID);
+        if (!pad_present(src)) continue;
+        int k, free_k = -1;
+        for (k = 0; k < USBHID_PAD_SLOTS && pad_slot[k] != src; k++)
+            if (pad_slot[k] < 0 && free_k < 0) free_k = k;
+        if (k == USBHID_PAD_SLOTS && free_k >= 0) pad_slot[free_k] = (int16_t)src;
+    }
+}
+
+int usbhid_gamepad_slots(void) {
+    pad_slots_update();
+    int n = 0;
+    for (int k = 0; k < USBHID_PAD_SLOTS; k++)
+        if (pad_slot[k] >= 0) n = k + 1;
+    return n;
+}
+
+uint32_t usbhid_gamepad_buttons_n(int n) {
+    if (n < 0 || n >= USBHID_PAD_SLOTS) return 0;
+    pad_slots_update();
+    int s = pad_slot[n];
+    if (s < 0) return 0;
+    return s & 0x100 ? gp_xinput[s & 0xff] : gp_hid[s];
+}
+
+uint32_t usbhid_gamepad_id_n(int n) {
+    if (n < 0 || n >= USBHID_PAD_SLOTS) return 0;
+    pad_slots_update();
+    int s = pad_slot[n];
+    if (s < 0) return 0;
+    if (s & 0x100) {
+        uint16_t vid = 0, pid = 0;
+        tuh_vid_pid_get((uint8_t)(s & 0xff), &vid, &pid);
+        return (uint32_t)vid << 16 | pid;
+    }
+    return (uint32_t)hid_info[s].vid << 16 | hid_info[s].pid;
+}
+
+#if !FRANK_USB_PIO_ONLY
+extern void hcd_rp2040_dump(void) __attribute__((weak));
+#endif
+
+void usbhid_report(void) {
+#if !FRANK_USB_PIO_ONLY
+    if (hcd_rp2040_dump) hcd_rp2040_dump();
+#endif
+    for (int i = 0; i < CFG_TUH_HID; i++) {
+        if (!hid_info[i].vid && !rx_count[i]) continue;
+        printf("hid %d: %04X:%04X, %u reports in the descriptor:", i, hid_info[i].vid, hid_info[i].pid,
+               hid_info[i].report_count);
+        for (int r = 0; r < hid_info[i].report_count && r < MAX_REPORT; r++)
+            printf(" [id %u page %u usage %u]", hid_info[i].report_info[r].report_id,
+                   hid_info[i].report_info[r].usage_page, hid_info[i].report_info[r].usage);
+        uint8_t d = hid_daddr[i];
+        printf("; dev %u, protocol %u, ep 0x%02X, armed at mount %u, asked again %lu, in flight %u, toggles tried %u",
+               d, d ? tuh_hid_interface_protocol(d, (uint8_t)i) : 0, d ? tuh_hid_ep_in(d, (uint8_t)i) : 0,
+               rx_armed[i], (unsigned long)rx_rearm[i], d ? !tuh_hid_receive_ready(d, (uint8_t)i) : 0,
+               rx_kicked[i]);
+        printf("; layout %s; pad %u; %lu received, last:", pad_layout[i].use ? "yes" : "no", gp_is_pad[i],
+               (unsigned long)rx_count[i]);
+        for (int b = 0; b < rx_len[i]; b++) printf(" %02X", rx_last[i][b]);
+        printf("\n");
     }
 }
 
