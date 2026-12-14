@@ -124,9 +124,15 @@ void __not_in_flash_func(frank_input_flash_end)(uint32_t state) { restore_interr
 #endif
 
 static void cmd_keys(const char *args);
+#if FRANK_USB_HOST
+static void cmd_padlog(const char *args);
+#endif
 
 void frank_input_init(void) {
     frank_console_add("keys", cmd_keys, "keyboards, mice, pads: what is connected, the keys held now");
+#if FRANK_USB_HOST
+    frank_console_add("padlog", cmd_padlog, "on|off: every changed pad report printed as it comes (a pad's layout)");
+#endif
 #if FRANK_USB_HOST
     usbhid_init();
 #endif
@@ -348,6 +354,32 @@ uint32_t frank_input_pad_usb(void) {
 #endif
 }
 
+int frank_input_pad_usb_count(void) {
+#if FRANK_USB_HOST
+    return usbhid_gamepad_slots();
+#else
+    return 0;
+#endif
+}
+
+uint32_t frank_input_pad_usb_n(int n) {
+#if FRANK_USB_HOST
+    return usbhid_gamepad_buttons_n(n);
+#else
+    (void)n;
+    return 0;
+#endif
+}
+
+uint32_t frank_input_pad_usb_id(int n) {
+#if FRANK_USB_HOST
+    return usbhid_gamepad_id_n(n);
+#else
+    (void)n;
+    return 0;
+#endif
+}
+
 uint32_t frank_input_pad_nes(int n) {
 #ifdef FRANK_HAS_NESPAD
     return from_nes(n == 0 ? nespad_state : nespad_state2);
@@ -379,6 +411,7 @@ void frank_input_report(void) {
 #if FRANK_USB_HOST
     printf("USB: keyboard %s, mouse %s, gamepad %s\n", usbhid_keyboard_connected() ? "yes" : "no",
            usbhid_mouse_connected() ? "yes" : "no", usbhid_gamepad_connected() ? "yes" : "no");
+    usbhid_report();
 #endif
 #ifdef FRANK_HAS_PS2
     printf("PS/2: mouse %s\n", ps2_mouse_is_initialized() ? "yes" : "no");
@@ -396,3 +429,14 @@ static void cmd_keys(const char *args) {
     (void)args;
     frank_input_report();
 }
+
+#if FRANK_USB_HOST
+/* "padlog on|off": each pad report that changed, printed as it comes */
+static void cmd_padlog(const char *args) {
+    while (*args == ' ') args++;
+    usbhid_log_reports = args[0] == 'o' && args[1] == 'n';
+    printf("padlog %s\n", usbhid_log_reports ? "on" : "off");
+}
+#endif
+
+

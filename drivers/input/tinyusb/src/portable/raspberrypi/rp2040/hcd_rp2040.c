@@ -39,6 +39,7 @@
     (!CFG_TUH_RPI_PIO_USB || defined(PICOSPEC_HCD_NATIVE_WRAP))
 
   #include "pico.h"
+  #include <stdio.h>   /* frank-sdk: hcd_rp2040_dump */
 
   // These two SIE_STATUS bits are present in the RP2350 SDK but absent from the RP2040 SDK.
   #ifndef USB_SIE_STATUS_RX_SHORT_PACKET_BITS
@@ -105,6 +106,9 @@ enum {
 //--------------------------------------------------------------------+
 //
 //--------------------------------------------------------------------+
+
+/* frank-sdk: bus errors seen, by kind (hcd_rp2040_dump) */
+static volatile uint32_t err_seq, err_timeout, err_stall;
 
 static hw_endpoint_t *edpt_alloc(void) {
   for (uint i = 1; i < TU_ARRAY_SIZE(ep_pool); i++) {
@@ -442,6 +446,10 @@ static void __tusb_irq_path_func(hcd_rp2040_irq)(void) {
   if (status & USB_INTS_HOST_RESUME_BITS) {
     usb_hw_clear->sie_status = USB_SIE_STATUS_RESUME_BITS;
   }
+
+  if (status & USB_INTS_STALL_BITS) err_stall++;
+  if (status & USB_INTS_ERROR_RX_TIMEOUT_BITS) err_timeout++;
+  if (status & USB_INTS_ERROR_DATA_SEQ_BITS) err_seq++;
 
   if (status & USB_INTS_STALL_BITS) {
     // Device STALLed: no data ACKed, so roll back so a post-CLEAR_FEATURE retry can't drift.
@@ -971,6 +979,53 @@ bool hcd_edpt_clear_stall(uint8_t rhport, uint8_t dev_addr, uint8_t ep_addr) {
   } else if (epx == ep) {
     usbh_dpram->epx_buf_ctrl = 0;
   }
+  rp2usb_critical_exit();
+  return true;
+}
+
+
+
+/* frank-sdk: the endpoints in use and their interrupt slots as the
+ * hardware has them (the "keys" command) */
+void hcd_rp2040_dump(void) {
+  printf("usb host errors: data sequence %lu, timeout %lu, stall %lu\n", (unsigned long)err_seq,
+         (unsigned long)err_timeout, (unsigned long)err_stall);
+  printf("usb host: int_ep_ctrl 0x%08lx, sie_status 0x%08lx, buf_status 0x%08lx\n",
+         (unsigned long)usb_hw->int_ep_ctrl, (unsigned long)usb_hw->sie_status, (unsigned long)usb_hw->buf_status);
+  for (uint i = 0; i < TU_ARRAY_SIZE(ep_pool); i++) {
+    hw_endpoint_t *ep = &ep_pool[i];
+    if (!ep->max_packet_size) continue;
+    printf("  ep %u: dev %u ep 0x%02x type %u mps %u state %u slot %u pre %u", i, ep->dev_addr, ep->ep_addr,
+           ep->transfer_type, ep->max_packet_size, ep->state, ep->interrupt_num, ep->need_pre);
+    if (ep->interrupt_num)
+      printf(" addr_ctrl 0x%08lx ep_ctrl 0x%08lx buf_ctrl 0x%08lx",
+             (unsigned long)usb_hw->int_ep_addr_ctrl[ep->interrupt_num - 1],
+             (unsigned long)usbh_dpram->int_ep_ctrl[ep->interrupt_num - 1].ctrl,
+             (unsigned long)usbh_dpram->int_ep_buffer_ctrl[ep->interrupt_num - 1].ctrl);
+    printf("\n");
+  }
+}
+
+
+
+
+
+/* frank-sdk: an interrupt IN's pending request asked again on the other
+ * data toggle. A device that starts on DATA1 (0F0D:00C1, a Switch-style pad
+ * clone) is otherwise never heard: the controller drops every packet of the
+ * wrong toggle without a word, where a PC host loses one and resyncs. */
+bool hcd_rp2040_in_toggle(uint8_t dev_addr, uint8_t ep_addr) {
+  hw_endpoint_t *ep = edpt_find(dev_addr, ep_addr);
+  if (!ep || !ep->interrupt_num || tu_edpt_dir(ep_addr) != TUSB_DIR_IN || ep->state != EPSTATE_ACTIVE) return false;
+  rp2usb_critical_enter();
+  io_rw_32 *buf_reg = dpram_int_ep_buffer_ctrl(ep->interrupt_num);
+  const uint32_t pid = (*buf_reg & USB_BUF_CTRL_DATA1_PID) ? 0u : 1u;   /* the other one */
+  const uint32_t v = (*buf_reg & ~(uint32_t)(USB_BUF_CTRL_AVAIL | USB_BUF_CTRL_DATA1_PID)) |
+                     (pid ? USB_BUF_CTRL_DATA1_PID : 0u);
+  *buf_reg = v;
+  busy_wait_at_least_cycles(12);
+  *buf_reg = v | USB_BUF_CTRL_AVAIL;
+  ep->next_pid = (uint8_t)(pid ^ 1u);
   rp2usb_critical_exit();
   return true;
 }

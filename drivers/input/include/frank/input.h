@@ -88,6 +88,15 @@ int frank_input_keyboard(void);
  * pads only, or NES/SNES port n only (B = SOUTH, A = EAST, Y = WEST, X = NORTH). */
 uint32_t frank_input_pad_usb(void);
 uint32_t frank_input_pad_nes(int n);
+/* USB pads one by one (two players, each with a pad of their own): numbered
+ * 0.. in the order they were connected, a pad keeping its number while
+ * others come and go (up to FRANK_INPUT_USB_PADS). The count is the highest
+ * number in use + 1; a pad's buttons; its VID << 16 | PID, 0 when there is
+ * no pad at that number. */
+#define FRANK_INPUT_USB_PADS 4
+int frank_input_pad_usb_count(void);
+uint32_t frank_input_pad_usb_n(int n);
+uint32_t frank_input_pad_usb_id(int n);
 
 /* "keys" console command: what is connected, the last events */
 void frank_input_report(void);
