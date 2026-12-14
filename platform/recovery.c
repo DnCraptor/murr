@@ -364,6 +364,14 @@ void frank_watchdog_feed(void) {
     if (watchdog_on) watchdog_update();
 }
 
+/* a firmware whose long runs (a menu, a disk image unpacked, an archive
+ * extracted) cannot feed it: no watchdog from here on, the stall watcher only
+ * records (pico-amiga, after frank_boot_ok()) */
+void frank_watchdog_stop(void) {
+    watchdog_on = false;
+    watchdog_disable();
+}
+
 void frank_crumb(uint32_t stage, uint32_t arg) {
     crumbs[0] = CRUMB_MAGIC;
     crumbs[1] = stage;
@@ -517,6 +525,11 @@ void frank_prof_core1_init(void) {
 
 void frank_prof_pairs(bool on) { prof_pairs = on; }
 
+void frank_prof_buffer(void *mem) {
+    if (prof_buf && prof_n < PROF_SAMPLES) return;   /* not under a running sampler */
+    prof_buf = (uint32_t *)mem;
+}
+
 void frank_prof_start(uint32_t us) {
 #if PICO_RP2040
     if (stall_alarm < 0) {
@@ -550,6 +563,13 @@ void frank_prof_start_core1(uint32_t us) {
     sample1_us = us;
     prof_core1 = true;
     FRANK_RECOVERY_TIMER->alarm[PROF1_ALARM] = FRANK_RECOVERY_TIMER->timerawl + us;
+}
+
+void frank_prof_stop(void) {
+    prof_core1 = false;
+    sample_us = STALL_US;
+    stall_div = 0;
+    prof_n = PROF_SAMPLES + 1;   /* nothing taken, nothing to dump, until the next start */
 }
 
 bool frank_prof_dump_if_done(void) {
@@ -614,7 +634,15 @@ void frank_safe_mode_if_hung(void) {
 #define FRANK_CORE1_STACK (16 * 1024)
 #endif
 #endif
+/* FRANK_CORE1_STACK_SECTION: the stack in a section of the firmware's choosing
+ * instead of .bss - ".scratch_y.core1_stack" puts 4 KB of it in SCRATCH_Y, a
+ * bank nothing else uses (pico-amiga: 4 KB of main RAM back for its heap).
+ * Not SCRATCH_X: the HSTX scanout's IRQ code runs from there. */
+#ifdef FRANK_CORE1_STACK_SECTION
+static uint32_t __attribute__((section(FRANK_CORE1_STACK_SECTION))) core1_stack[FRANK_CORE1_STACK / 4];
+#else
 static uint32_t core1_stack[FRANK_CORE1_STACK / 4];
+#endif
 
 void frank_launch_core1(void (*entry)(void)) {
     for (unsigned i = 0; i < FRANK_CORE1_STACK / 4; i++) core1_stack[i] = 0x57AC57ACu;

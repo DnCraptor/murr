@@ -26,4 +26,7 @@ if(FRANK_TEST_COMPOSITE_PAL)
     endif()
     target_compile_definitions(video PRIVATE FRANK_TEST_COMPOSITE_PAL=1)
 endif()
+# the bench's test card runs every row of the catalogue, the 1980-px line of
+# 1280x720 at 378 included (12 bytes of SRAM a pixel: 23 KB of line buffers)
+target_compile_definitions(video PRIVATE FRANK_VIDEO_MAX_W=1980 FRANK_VIDEO_GRILLE=1)   # ~C grille~
 frank_firmware(video)

@@ -103,7 +103,6 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 
 // pins and capabilities, named after their path in the YAML
 #define FRANK_HAS_PSRAM 1
-#define FRANK_PSRAM_CS 47
 #define FRANK_HAS_USB 1
 #define FRANK_USB_NATIVE "host"
 #define FRANK_USB_NATIVE_HOST 1
@@ -117,6 +116,10 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 #define FRANK_VIDEO_HDMI_DATA 32
 #define FRANK_VIDEO_HDMI_RGB_NOT_BGR 0
 #define FRANK_VIDEO_HDMI_INVERT_PAIRS 0
+#define FRANK_HAS_VIDEO_VGA 1
+#define FRANK_VIDEO_VGA_BASE 32
+#define FRANK_VIDEO_VGA_PROBE "strict"
+#define FRANK_VIDEO_VGA_PROBE_STRICT 1
 #define FRANK_HAS_SD 1
 #define FRANK_SD_MODE "spi"
 #define FRANK_SD_MODE_SPI 1
@@ -151,18 +154,38 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 #define FRANK_PS2_MOUSE_DAT 1
 #define FRANK_HAS_NESPAD 1
 #define FRANK_NESPAD_CLK 4
-#define FRANK_NESPAD_DATA 6
-#define FRANK_NESPAD_LATCH 7
+#define FRANK_NESPAD_LATCH 5
+#define FRANK_NESPAD_DATA 7
+#define FRANK_NESPAD_DATA2 8
 #define FRANK_PSRAM_BYTES (8 * 1024 * 1024)
+#define FRANK_PSRAM_CS 47
+#define FRANK_PSRAM_CS_LIST 47
 
 // PIO instance per driver, and the GPIO base each instance needs
+// (-DFRANK_PIO_<driver>=n and -DFRANK_PIO<n>_GPIO_BASE=16 override them)
+#ifndef FRANK_PIO_VIDEO
 #define FRANK_PIO_VIDEO 0
+#endif
+#ifndef FRANK_PIO_PS2
 #define FRANK_PIO_PS2 1
+#endif
+#ifndef FRANK_PIO_PIO_USB
 #define FRANK_PIO_PIO_USB 1
+#endif
+#ifndef FRANK_PIO_I2S
 #define FRANK_PIO_I2S 2
+#endif
+#ifndef FRANK_PIO_NESPAD
 #define FRANK_PIO_NESPAD 2
+#endif
+#ifndef FRANK_PIO0_GPIO_BASE
 #define FRANK_PIO0_GPIO_BASE 16
+#endif
+#ifndef FRANK_PIO1_GPIO_BASE
 #define FRANK_PIO1_GPIO_BASE 0
+#endif
+#ifndef FRANK_PIO2_GPIO_BASE
 #define FRANK_PIO2_GPIO_BASE 0
+#endif
 
 #endif // _BOARDS_FRANK_Z0_H

@@ -10,7 +10,7 @@ sources:
   - "frank-dos drivers/hdmi/hdmi.h (the M1/M2 lane order: clock first, RGB, inverted)"
   - pico-nes and pico-gameboy drivers/tv/tv.h and drivers/tv-software/tv-software.h (TV_BASE_PIN 6)
 flash: {bytes: 4M}      # the Pico 2's; a 16 MB module reports its own
-psram: {cs: 19, cs_rp2350b: 47, bytes: 8M}
+psram: {cs: [47, 19], bytes: 8M}   # in probe order (47 only exists on an RP2350B): the module in the socket: 47 (Pico Plus 2) or 19 (a Pico 2 with a chip soldered on); GPIO0 is the PS/2 clock, never probed here
 clocks:                 # 504 MHz: PIO HDMI wants a 252 MHz multiple (frank-dos boosts to it)
   cpu_mhz: 504
   vreg: 1.65
@@ -24,6 +24,7 @@ video:
   hdmi: {backend: pio, base: 6, clk: 6, data: 8, rgb_not_bgr: true, invert_pairs: true}
   vga: {base: 6}
   composite: {base: 6}
+  tft: {cs: 6, rst: 8, led: 9, dc: 10, data: 12, clk: 13}   # ST7789 / ILI9341 on the same header (pico-speccy drivers/st7789)
 sd: {mode: spi, spi: 0, clk: 2, cmd: 3, dat0: 4, dat3: 5}
 audio:
   i2s: {data: 26, bclk: 27, lrck: 28, dac: TDA1387}
@@ -39,5 +40,5 @@ pio:
 shared:
   - [console.uart, ps2.kbd]
   - [audio.i2s, audio.pwm]
-  - [video.hdmi, video.vga, video.composite]
+  - [video.hdmi, video.vga, video.composite, video.tft]
   - [ps2, nespad]

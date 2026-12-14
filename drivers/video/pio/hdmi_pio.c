@@ -55,6 +55,7 @@
 #include "hardware/sync.h"
 #include "hardware/timer.h"
 #include "hstx_packet.h"
+#include "frank/video.h"
 #include "pico.h"
 #include "../pio_video_compat.h"
 #include "../hdmi_lane_order.h"
@@ -89,6 +90,8 @@
 
 #define ACTIVE_LINES 480
 #define TOTAL_LINES 525
+#define HDMI_PIO_PIXEL_HZ 25200000u   /* clk_sys / 10 at 252, the PIO divider follows (psxv_start) */
+#define HDMI_PIO_LINE_PIXELS 800u
 #define VSYNC_FIRST 490 /* 490, 491 */
 #define ROW_PIXELS 320  /* indices: each two output pixels */
 
@@ -196,9 +199,15 @@ static uint64_t guard12; /* the data island guard band on lanes 1 and 2 */
 
 /* packets sent from the IRQ, made at init */
 static hstx_packet_t pkt_acr, pkt_avi, pkt_aif;
-static uint32_t audio_accum, audio_step; /* samples, 16.16: 735 a frame */
+static uint32_t audio_accum, audio_step; /* samples a line, 16.16: 735 a frame at 44.1 kHz */
 static uint32_t audio_packets;           /* mod 48: the B flag */
 static uint32_t audio_prev;
+static uint32_t audio_cs;                /* IEC 60958 bits 24-27: the rate */
+/* hdmi_pio_set_audio_rate's packets, taken at the next blanking (prepare_line) */
+static hstx_packet_t pkt_acr_next, pkt_aif_next;
+static uint32_t audio_step_next, audio_cs_next;
+static volatile bool audio_rate_pending;
+static void take_audio_rate(void);
 
 extern uint8_t hstx_bch_table[256]; /* hstx_packet.c, in SRAM */
 
@@ -312,6 +321,10 @@ static void __not_in_flash_func(make_audio_packet)(hstx_packet_t *p) {
     p->header[0] = 0x02;
     p->header[1] = 0x0f;
     p->header[2] = audio_packets == 0 ? 0x10 : 0; /* B: a new 192-sample block */
+    /* the C bits: the channel status, a bit a frame of the 192-frame block
+     * (frames 4p..4p+3 here): 2 no copyright asserted, 24-27 the rate,
+     * 33 16-bit words (frank_video.c's LUT and HSTX send the same) */
+    const uint32_t cs = audio_packets == 0 ? 1u << 2 : audio_packets == 6 ? audio_cs : audio_packets == 8 ? 1u << 1 : 0;
     if (++audio_packets == 48) audio_packets = 0;
     uint8_t v = hstx_bch_table[p->header[0]];
     v = hstx_bch_table[p->header[1] ^ v];
@@ -325,7 +338,7 @@ static void __not_in_flash_func(make_audio_packet)(hstx_packet_t *p) {
         d[3] = 0;
         d[4] = (uint8_t)r;
         d[5] = (uint8_t)(r >> 8);
-        d[6] = (uint8_t)(parity8(d[1] ^ d[2]) << 3 | parity8(d[4] ^ d[5]) << 7);
+        d[6] = (uint8_t)((parity8(d[1] ^ d[2]) << 3 | parity8(d[4] ^ d[5]) << 7) ^ (cs >> k & 1 ? 0xCCu : 0u));
         uint8_t b = hstx_bch_table[0];
         for (int i = 1; i < 7; i++) b = hstx_bch_table[d[i] ^ b];
         d[7] = b;
@@ -548,7 +561,10 @@ static void __not_in_flash_func(prepare_line)(uint32_t line, uint32_t slot) {
     int blank = line >= ACTIVE_LINES;
     int vs = line >= VSYNC_FIRST && line < VSYNC_FIRST + 2;
     uint32_t hv = vs ? 0 : 2; /* in the island: HSYNC asserted (low) */
-    if (line == ACTIVE_LINES) dvi_now = dvi_only;
+    if (line == ACTIVE_LINES) {
+        dvi_now = dvi_only;
+        if (audio_rate_pending) take_audio_rate();   /* ahead of the AVI / AIF lines: a frame's packets of one rate */
+    }
 
     /* the packet, if any: the info frames and the clock regeneration on
      * some blanking lines, audio as due */
@@ -845,11 +861,34 @@ static void make_tables(void) {
     memcpy(rest_active_dvi, rest_active, sizeof rest_active);
     fill16(rest_active_dvi + 49, IDX(E_BLANK), 5);
 
-    /* 44.1 kHz: ACR N 6272, CTS 28000 at 25.2 MHz; 640x480 is VIC 1 */
-    hstx_packet_set_acr(&pkt_acr, 6272, 28000);
+    /* 640x480 is VIC 1; 44.1 kHz until hdmi_pio_set_audio_rate */
     hstx_packet_set_avi_infoframe(&pkt_avi, 1, 0);
-    hstx_packet_set_audio_infoframe(&pkt_aif, 44100, 2, 16);
-    audio_step = (735u << 16) / TOTAL_LINES;
+    hdmi_pio_set_audio_rate(44100);
+}
+
+static void __not_in_flash_func(take_audio_rate)(void) {
+    pkt_acr = pkt_acr_next;
+    pkt_aif = pkt_aif_next;
+    audio_step = audio_step_next;
+    audio_cs = audio_cs_next;
+    audio_rate_pending = false;
+}
+
+/* the line is 800 pixels of 25.2 MHz (31.5 kHz, 60 Hz at 525): ACR N / CTS
+ * (6272 / 28000 at 44.1, 6144 / 25200 at 48, 4096 / 25200 at 32), the
+ * InfoFrame and the credit a line; applied at the next blanking */
+bool hdmi_pio_set_audio_rate(uint32_t hz) {
+    uint32_t n, cts;
+    if (!frank_hdmi_acr(HDMI_PIO_PIXEL_HZ, hz, &n, &cts)) return false;
+    while (audio_rate_pending) tight_loop_contents();
+    hstx_packet_set_acr(&pkt_acr_next, n, cts);
+    hstx_packet_set_audio_infoframe(&pkt_aif_next, hz, 2, 16);
+    audio_step_next = (uint32_t)(((uint64_t)hz * HDMI_PIO_LINE_PIXELS << 16) / HDMI_PIO_PIXEL_HZ);
+    audio_cs_next = frank_iec_rate_code(hz);
+    __dmb();
+    audio_rate_pending = true;
+    if (!running) take_audio_rate();   /* no line IRQ to take it yet */
+    return true;
 }
 
 void psxv_init(void) {

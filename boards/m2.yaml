@@ -9,7 +9,7 @@ sources:
   - frank-dos src/board_config.h BOARD_M2
   - frank-quake2 CMakeLists.txt (clocks tuned with its diag firmware)
 flash: {bytes: 16M, part: W25Q128JV}
-psram: {cs: 47, cs_rp2350a: 8, bytes: 8M, part: APS6404L}
+psram: {cs: [47, 8, 0], bytes: 8M, part: APS6404L}   # in probe order: the module's 47, then the board's own pads 8 and 0 (pico-speccy; an RP2350A in the socket starts at 8); a chip on 0 keeps the console UART / PS/2 pin
 clocks:
   cpu_mhz: 504
   vreg: 1.65
@@ -25,6 +25,7 @@ video:
   hdmi: {backend: hstx, base: 12, clk: 12, data: 14, rgb_not_bgr: true, invert_pairs: true}
   vga: {base: 12}       # the same eight pins through the resistor ladder (RGB + syncs)
   composite: {base: 12} # the same eight pins: a DAC ladder, sync on base + 6 (frank-test drivers/tv)
+  tft: {cs: 12, rst: 14, led: 15, dc: 16, data: 18, clk: 19}   # ST7789 / ILI9341 on the same header (pico-speccy drivers/st7789)
 sd: {mode: spi, spi: 0, clk: 6, cmd: 7, dat0: 4, dat3: 5}
 audio:
   i2s: {data: 9, bclk: 10, lrck: 11, dac: TDA1387}
@@ -41,4 +42,4 @@ pio:                    # the PIO instance each driver takes on this board
 shared:                 # pins two functions may claim; a build picks one
   - [console.uart, ps2.mouse]
   - [audio.i2s, audio.pwm]
-  - [video.hdmi, video.vga, video.composite]
+  - [video.hdmi, video.vga, video.composite, video.tft]

@@ -135,6 +135,53 @@ void frank_video_start(void) {
 }
 uint32_t frank_video_frame_count(void) { return frames; }
 const char *frank_video_backend(void) { return "sdl"; }
+/* the catalogue: the window shows 640x480@60 (the VESA row) and nothing else */
+static frank_timing_t host_timing;
+static frank_window_t host_window = {0, 0, 640, 480, 0, 0, 2, 0, 0};
+static const frank_timing_t *timing(void) {
+    if (!host_timing.v_active) frank_video_timing(FRANK_MODE_640x480_60, FRANK_VB_HSTX, 252, &host_timing);
+    return &host_timing;
+}
+bool frank_video_select_mode(int m) { return m == FRANK_MODE_640x480_60; }
+bool frank_video_set_timing(const frank_timing_t *t) { (void)t; return false; }
+int frank_video_mode(void) { return FRANK_MODE_640x480_60; }
+const frank_timing_t *frank_video_cur_timing(void) { return timing(); }
+void frank_video_fit_frame(uint32_t frame_ns) { (void)frame_ns; }
+void frank_video_set_aspect_16_9(bool wide) { (void)wide; }
+void frank_video_set_window(const frank_window_t *w) { (void)w; }
+const frank_window_t *frank_video_cur_window(void) { return &host_window; }
+uint32_t frank_video_formats(void) { return 0; }
+bool frank_video_set_line_callback(frank_video_line_fn fn) { (void)fn; return false; }
+uint32_t frank_video_frame_lines(void) { return frank_timing_v_total(timing()); }
+uint32_t frank_video_lines(void) { return frames * frank_video_frame_lines(); }
+uint32_t frank_video_late_lines(void) { return 0; }
+bool frank_hdmi_audio_rate(uint32_t hz) { return hz == 44100; }
+/* the rest of frank/video.h: an SDL window has none of it */
+uint32_t frank_video_stalled_lines(void) { return 0; }
+uint32_t frank_video_build_us(void) { return 0; }
+bool frank_video_pump(void) { return false; }
+bool frank_video_set_colour_snap(bool on) { (void)on; return false; }
+void *frank_video_spare(uint32_t size) { (void)size; return NULL; }
+int frank_video_vb(void) { return FRANK_VB_HSTX; }
+bool frank_video_set_vga_colour(int mode) { (void)mode; return false; }
+int frank_video_vga_colour(void) { return -1; }
+void frank_video_set_vga_pwm_phase(int n) { (void)n; }
+void frank_video_tft_brightness(int level) { (void)level; }
+void frank_video_tft_panel(uint8_t madctl, bool invert) { (void)madctl, (void)invert; }
+int frank_video_output(void) { return FRANK_VIDEO_OUTPUT_HDMI; }
+int frank_video_probe(void) { return FRANK_VIDEO_OUTPUT_HDMI; }
+bool frank_video_select_output(int output) { return output == FRANK_VIDEO_OUTPUT_HDMI; }
+static bool host_dvi;
+void frank_video_force_dvi(void) { host_dvi = true; }
+bool frank_video_dvi_forced(void) { return host_dvi; }
+void frank_video_set_composite_pal(bool pal) { (void)pal; }
+void frank_video_set_clock_drive(bool soft) { (void)soft; }
+void frank_video_run(void (*idle)(void)) {   /* "core 1": the window is drawn by the main thread */
+    for (;;) {
+        if (idle) idle();
+        usleep(1000);
+    }
+}
 
 /* ================= audio: one ring, SDL drains it ================= */
 
@@ -178,6 +225,7 @@ unsigned frank_audio_write(const uint32_t *f, unsigned n) {
 unsigned frank_hdmi_audio_write(const uint32_t *f, unsigned n) { return frank_audio_write(f, n); }
 unsigned frank_hdmi_audio_free(void) { return frank_audio_free(); }
 uint32_t frank_hdmi_audio_consumed(void) { return ar; }
+uint32_t frank_hdmi_audio_starved(void) { return 0; }
 
 /* ================= input: SDL scancodes are HID usages ================= */
 

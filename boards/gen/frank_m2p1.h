@@ -100,6 +100,13 @@ pico_board_cmake_set_default(PICO_FLASH_SIZE_BYTES, (2 * 1024 * 1024))
 #define FRANK_VIDEO_VGA_BASE 12
 #define FRANK_HAS_VIDEO_COMPOSITE 1
 #define FRANK_VIDEO_COMPOSITE_BASE 12
+#define FRANK_HAS_VIDEO_TFT 1
+#define FRANK_VIDEO_TFT_CS 12
+#define FRANK_VIDEO_TFT_RST 14
+#define FRANK_VIDEO_TFT_LED 15
+#define FRANK_VIDEO_TFT_DC 16
+#define FRANK_VIDEO_TFT_DATA 18
+#define FRANK_VIDEO_TFT_CLK 19
 #define FRANK_HAS_SD 1
 #define FRANK_SD_MODE "spi"
 #define FRANK_SD_MODE_SPI 1
@@ -133,11 +140,24 @@ pico_board_cmake_set_default(PICO_FLASH_SIZE_BYTES, (2 * 1024 * 1024))
 #define FRANK_LED_PLAIN 25
 
 // PIO instance per driver, and the GPIO base each instance needs
+// (-DFRANK_PIO_<driver>=n and -DFRANK_PIO<n>_GPIO_BASE=16 override them)
+#ifndef FRANK_PIO_VIDEO
 #define FRANK_PIO_VIDEO 1
+#endif
+#ifndef FRANK_PIO_PS2
 #define FRANK_PIO_PS2 0
+#endif
+#ifndef FRANK_PIO_I2S
 #define FRANK_PIO_I2S 0
+#endif
+#ifndef FRANK_PIO_NESPAD
 #define FRANK_PIO_NESPAD 0
+#endif
+#ifndef FRANK_PIO0_GPIO_BASE
 #define FRANK_PIO0_GPIO_BASE 0
+#endif
+#ifndef FRANK_PIO1_GPIO_BASE
 #define FRANK_PIO1_GPIO_BASE 0
+#endif
 
 #endif // _BOARDS_FRANK_M2P1_H

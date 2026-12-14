@@ -29,11 +29,21 @@
 #endif
 #include "i2s.h"
 /* a PCM5122 DAC HAT (boards/z0.yaml audio.hat): its I2C shares GPIO2/3 with
- * PS/2's keyboard, so it is probed only in a build without PS/2 */
-#if defined(FRANK_HAS_AUDIO_HAT) && FRANK_AUDIO_HAT_DAC_PCM5122 && (!defined(FRANK_HAS_PS2) || FRANK_NO_PS2)
+ * PS/2's keyboard, so it is probed only in a build without PS/2, or in one
+ * that moves the keyboard off them when a HAT answers
+ * (FRANK_AUDIO_HAT_WITH_PS2: pico-amiga asks frank_audio_available(HAT) before
+ * frank_input_init and gives PS/2 other pins). It is probed once a boot: the
+ * answer is kept, the pins are PS/2's after it. */
+#if defined(FRANK_HAS_AUDIO_HAT) && FRANK_AUDIO_HAT_DAC_PCM5122 && \
+    (!defined(FRANK_HAS_PS2) || FRANK_NO_PS2 || FRANK_AUDIO_HAT_WITH_PS2)
 #define USE_HAT 1
 #include "pcm5122.h"
 static bool on_hat;
+static int8_t hat_seen = -1;
+static bool hat_present(void) {
+    if (hat_seen < 0) hat_seen = pcm5122_detect(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL);
+    return hat_seen;
+}
 #else
 #define USE_HAT 0
 #endif
@@ -48,6 +58,34 @@ static bool on_hat;
 #ifndef FRANK_AUDIO_RING
 #define FRANK_AUDIO_RING 2048   /* frames, a power of two */
 #endif
+#ifndef FRANK_AUDIO_DMA_FRAMES
+#define FRANK_AUDIO_DMA_FRAMES 256   /* the I2S and PWM DMA blocks, frames (i2s.c) */
+#endif
+
+/* The pins, the board file's unless frank_audio_set_pins moved them */
+#ifdef FRANK_HAS_AUDIO_I2S
+static int pin_i2s_data = FRANK_AUDIO_I2S_DATA, pin_i2s_bclk = FRANK_AUDIO_I2S_BCLK,
+           pin_i2s_lrck = FRANK_AUDIO_I2S_LRCK;
+#endif
+#ifdef FRANK_HAS_AUDIO_PWM
+static int pin_pwm_l = FRANK_AUDIO_PWM_LEFT, pin_pwm_r = FRANK_AUDIO_PWM_RIGHT;
+#endif
+
+void frank_audio_set_pins(int i2s_data, int i2s_bclk, int i2s_lrck, int pwm_left, int pwm_right) {
+#ifdef FRANK_HAS_AUDIO_I2S
+    if (i2s_data >= 0) pin_i2s_data = i2s_data;
+    if (i2s_bclk >= 0) pin_i2s_bclk = i2s_bclk;
+    if (i2s_lrck >= 0) pin_i2s_lrck = i2s_lrck;
+#else
+    (void)i2s_data; (void)i2s_bclk; (void)i2s_lrck;
+#endif
+#ifdef FRANK_HAS_AUDIO_PWM
+    if (pwm_left >= 0) pin_pwm_l = pwm_left;
+    if (pwm_right >= 0) pin_pwm_r = pwm_right;
+#else
+    (void)pwm_left; (void)pwm_right;
+#endif
+}
 
 /* The ring's storage is also the HDMI audio ring's (frank_video.c takes it
  * through this symbol instead of its own): a firmware plays through one
@@ -118,13 +156,13 @@ static bool start_i2s(uint32_t rate) {
     memset(&i2s_cfg, 0, sizeof(i2s_cfg));
     i2s_cfg.sample_freq = rate;
     i2s_cfg.channel_count = 2;
-    i2s_cfg.data_pin = FRANK_AUDIO_I2S_DATA;
+    i2s_cfg.data_pin = (uint)pin_i2s_data;
 #if USE_HAT
     if (on_hat) {   /* the HAT's own I2S pins, LRCK = BCLK + 1 */
         i2s_cfg.data_pin = FRANK_AUDIO_HAT_DATA;
         i2s_cfg.clock_pin_base = FRANK_AUDIO_HAT_BCLK;
         i2s_cfg.pio = PIO_INSTANCE(FRANK_PIO_I2S);
-        i2s_cfg.dma_trans_count = 256;
+        i2s_cfg.dma_trans_count = FRANK_AUDIO_DMA_FRAMES;
         i2s_init(&i2s_cfg);
         i2s_set_fill_callback(i2s_fill);
         i2s_start();
@@ -132,12 +170,12 @@ static bool start_i2s(uint32_t rate) {
         return pcm5122_init(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL);
     }
 #endif
-#if FRANK_AUDIO_I2S_LRCK + 1 == FRANK_AUDIO_I2S_BCLK
-    i2s_cfg.clock_pin_base = FRANK_AUDIO_I2S_LRCK;   /* LRCK below BCLK (the RP2350pc) */
-    i2s_cfg.clk_swapped = true;
-#else
-    i2s_cfg.clock_pin_base = FRANK_AUDIO_I2S_BCLK;   /* LRCK = BCLK + 1 */
-#endif
+    if (pin_i2s_lrck + 1 == pin_i2s_bclk) {
+        i2s_cfg.clock_pin_base = (uint)pin_i2s_lrck;   /* LRCK below BCLK (the RP2350pc) */
+        i2s_cfg.clk_swapped = true;
+    } else {
+        i2s_cfg.clock_pin_base = (uint)pin_i2s_bclk;   /* LRCK = BCLK + 1 */
+    }
 #if FRANK_AUDIO_I2S_DAC_ES8311
     /* MCLK at 256 fs from clk_sys on its GPOUT pin, and the I2S clock the same
      * divider times four: the two cannot drift. The rate is clk_sys / 256 /
@@ -148,7 +186,7 @@ static bool start_i2s(uint32_t rate) {
     i2s_cfg.clkdiv = (mdiv * 4u) << 8;
 #endif
     i2s_cfg.pio = PIO_INSTANCE(FRANK_PIO_I2S);
-    i2s_cfg.dma_trans_count = 256;
+    i2s_cfg.dma_trans_count = FRANK_AUDIO_DMA_FRAMES;
     i2s_init(&i2s_cfg);
     i2s_set_fill_callback(i2s_fill);
     i2s_start();
@@ -178,7 +216,7 @@ static bool start_i2s(uint32_t rate) {
  * both halves (the other channel of each slice is not an audio pin). Paced by
  * the PWM wrap; the refill IRQ runs every PWM_BUF samples. */
 #ifdef FRANK_HAS_AUDIO_PWM
-#define PWM_BUF 256
+#define PWM_BUF FRANK_AUDIO_DMA_FRAMES
 /* [slice][half]: from the SRAM heap when PWM is started (frank-carmageddon:
  * 4 KB of SRAM a firmware playing to HDMI or I2S does not give up) */
 static uint32_t (*pwm_buf)[2][PWM_BUF];
@@ -195,7 +233,7 @@ static inline uint32_t __not_in_flash_func(level)(int16_t s) {
 static inline void __not_in_flash_func(pwm_words)(uint32_t f, uint32_t *w0, uint32_t *w1) {
     const uint32_t l = level((int16_t)(f & 0xFFFF)), r = level((int16_t)(f >> 16));
     if (pwm_nslices == 1) {
-        *w0 = (FRANK_AUDIO_PWM_LEFT & 1) ? (r | l << 16) : (l | r << 16);   /* A = even GPIO */
+        *w0 = (pin_pwm_l & 1) ? (r | l << 16) : (l | r << 16);   /* A = even GPIO */
     } else {
         *w0 = l | l << 16;
         *w1 = r | r << 16;
@@ -219,16 +257,16 @@ static void __not_in_flash_func(pwm_dma_irq)(void) {
 static bool start_pwm(uint32_t rate) {
     if (!pwm_buf) pwm_buf = frank_sram_malloc(sizeof(uint32_t) * 2 * 2 * PWM_BUF);
     if (!pwm_buf) return false;
-    pwm_slice[0] = pwm_gpio_to_slice_num(FRANK_AUDIO_PWM_LEFT);
-    pwm_slice[1] = pwm_gpio_to_slice_num(FRANK_AUDIO_PWM_RIGHT);
+    pwm_slice[0] = pwm_gpio_to_slice_num((uint)pin_pwm_l);
+    pwm_slice[1] = pwm_gpio_to_slice_num((uint)pin_pwm_r);
     pwm_nslices = pwm_slice[0] == pwm_slice[1] ? 1 : 2;
     const uint32_t sys = clock_get_hz(clk_sys);
     pwm_wrap = sys / rate - 1;           /* 504 MHz / 44.1 kHz: 11428 steps, ~13.5 bits */
     pwm_config c = pwm_get_default_config();
     pwm_config_set_clkdiv_int(&c, 1);
     pwm_config_set_wrap(&c, (uint16_t)pwm_wrap);
-    gpio_set_function(FRANK_AUDIO_PWM_LEFT, GPIO_FUNC_PWM);
-    gpio_set_function(FRANK_AUDIO_PWM_RIGHT, GPIO_FUNC_PWM);
+    gpio_set_function((uint)pin_pwm_l, GPIO_FUNC_PWM);
+    gpio_set_function((uint)pin_pwm_r, GPIO_FUNC_PWM);
     for (int s = 0; s < pwm_nslices; s++) {
         pwm_init(pwm_slice[s], &c, false);
         pwm_set_both_levels(pwm_slice[s], pwm_wrap / 2, pwm_wrap / 2);
@@ -271,23 +309,27 @@ static void stop_pwm(void) {
             dma_channel_unclaim(pwm_dma[s][h]);
         }
     irq_remove_handler(DMA_IRQ_1, pwm_dma_irq);
-    gpio_deinit(FRANK_AUDIO_PWM_LEFT);
-    gpio_deinit(FRANK_AUDIO_PWM_RIGHT);
+    gpio_deinit((uint)pin_pwm_l);
+    gpio_deinit((uint)pin_pwm_r);
 }
 #endif
 
 /* ---------------- HDMI ---------------- */
 extern unsigned frank_hdmi_audio_write(const uint32_t *frames, unsigned n) __attribute__((weak));
 extern void frank_video_set_dvi(bool dvi) __attribute__((weak));
+extern bool frank_hdmi_audio_rate(uint32_t hz) __attribute__((weak));
 extern bool frank_video_dvi_forced(void) __attribute__((weak));
 /* HDMI sound needs the HDMI picture: frank_video keeps its audio ring (the
  * frank_hdmi_audio_* functions) in VGA and composite builds too, and with
  * them taken as the test, a VGA build offered HDMI as its sound and played
  * into nothing (frank-apple 2.00 on M2 VGA). */
+extern int frank_video_output(void) __attribute__((weak));
 static bool hdmi_audio_out(void) {
 #if FRANK_VIDEO_OUT_VGA || FRANK_VIDEO_OUT_COMPOSITE || FRANK_VIDEO_DVI
     return false;   /* FRANK_HDMI_DVI: the picture is DVI for good */
 #else
+    /* FRANK_VIDEO_OUT=auto: the image has HDMI, the pins may have found VGA */
+    if (frank_video_output && frank_video_output() != 0 /* FRANK_VIDEO_OUTPUT_HDMI */) return false;
     if (frank_video_dvi_forced && frank_video_dvi_forced()) return false;   /* DEL held at power-on */
     return frank_hdmi_audio_write != 0;
 #endif
@@ -316,7 +358,7 @@ bool frank_audio_available(frank_audio_out_t out) {
     case FRANK_AUDIO_HEADPHONES: return true;
 #endif
 #if USE_HAT
-    case FRANK_AUDIO_HAT: return pcm5122_detect(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL);
+    case FRANK_AUDIO_HAT: return hat_present();
 #endif
     default: return false;
     }
@@ -386,7 +428,7 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
     }
     if (out == FRANK_AUDIO_HAT) {
 #if USE_HAT
-        if (!pcm5122_detect(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL)) {
+        if (!hat_present()) {
             printf("audio: no PCM5122 HAT answers\n");
             return -1;
         }
@@ -399,7 +441,7 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
     }
 #if USE_HAT
     /* the HAT first: it is a choice someone made by plugging it in */
-    if (out == FRANK_AUDIO_AUTO && pcm5122_detect(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL)) {
+    if (out == FRANK_AUDIO_AUTO && hat_present()) {
         on_hat = true;
         out = FRANK_AUDIO_I2S;
     }
@@ -410,16 +452,16 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
     if (out == FRANK_AUDIO_AUTO && auto_found >= 0) out = (frank_audio_out_t)auto_found;
     if (out == FRANK_AUDIO_AUTO) {
 #if defined(FRANK_HAS_AUDIO_I2S) && defined(FRANK_HAS_AUDIO_PWM)
-        gpio_init(FRANK_AUDIO_I2S_DATA);
-        gpio_set_dir(FRANK_AUDIO_I2S_DATA, GPIO_OUT);
-        gpio_put(FRANK_AUDIO_I2S_DATA, 0);
-        gpio_init(FRANK_AUDIO_I2S_BCLK);
-        gpio_set_dir(FRANK_AUDIO_I2S_BCLK, GPIO_OUT);
-        gpio_put(FRANK_AUDIO_I2S_BCLK, 0);
+        gpio_init((uint)pin_i2s_data);
+        gpio_set_dir((uint)pin_i2s_data, GPIO_OUT);
+        gpio_put((uint)pin_i2s_data, 0);
+        gpio_init((uint)pin_i2s_bclk);
+        gpio_set_dir((uint)pin_i2s_bclk, GPIO_OUT);
+        gpio_put((uint)pin_i2s_bclk, 0);
         sleep_ms(50);   /* residual charge drained before the probe */
-        gpio_deinit(FRANK_AUDIO_I2S_DATA);
-        gpio_deinit(FRANK_AUDIO_I2S_BCLK);
-        int code = testPins(FRANK_AUDIO_I2S_DATA, FRANK_AUDIO_I2S_BCLK);
+        gpio_deinit((uint)pin_i2s_data);
+        gpio_deinit((uint)pin_i2s_bclk);
+        int code = testPins((uint32_t)pin_i2s_data, (uint32_t)pin_i2s_bclk);
         if (code & 0x14) code = 0;
         out = code ? FRANK_AUDIO_I2S : FRANK_AUDIO_PWM;
 #elif defined(FRANK_HAS_AUDIO_I2S)
@@ -439,7 +481,10 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
 #ifdef FRANK_HAS_AUDIO_PWM
     case FRANK_AUDIO_PWM: ok = start_pwm(rate); break;
 #endif
-    case FRANK_AUDIO_HDMI: ok = hdmi_audio_out(); break;
+    case FRANK_AUDIO_HDMI:
+        /* the islands announce the rate the ring is fed at (32 / 44.1 / 48 kHz) */
+        ok = hdmi_audio_out() && frank_hdmi_audio_rate && frank_hdmi_audio_rate(rate);
+        break;
     default: break;
     }
     out_kind = ok ? (int)out : -1;

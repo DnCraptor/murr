@@ -33,7 +33,7 @@ jobs:
       matrix:
         # not TW: unstable (boards/tw.yaml), cmake refuses it; its code still
         # compiles in variants, with FRANK_ALLOW_UNSTABLE
-        board: [M1, M2, NA, NB, SL, SB, FZ, FN, Z0, PC, AF, OL]
+        board: [M1, M2, NA, NB, SL, SB, FZ, FN, Z0, DV, PC, AF, OL]
         example: [hello, video, diag]
         exclude:
           - {board: SL, example: video}   # the slaves have no HDMI
@@ -106,6 +106,13 @@ jobs:
           - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=vga"}
           - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=composite"}
           - {board: M2, example: video, opts: "-DFRANK_HDMI_BACKEND=pio"}
+          # the LUT HDMI back-end (opt-in): on the PIO boards, on an HSTX board, and at its
+          # three knob settings (full, pico-speccy's, the 1-page one)
+          - {board: DV, example: video, opts: "-DFRANK_HDMI_BACKEND=lut"}
+          - {board: Z0, example: video, opts: "-DFRANK_HDMI_BACKEND=lut"}
+          - {board: M1, example: video, opts: "-DFRANK_HDMI_BACKEND=lut -DFRANK_HDMI_LUT_DIRECT=OFF"}
+          - {board: M2, example: video, opts: "-DFRANK_HDMI_BACKEND=lut -DFRANK_HDMI_LUT_PAGES=1"}
+          - {board: DV, example: hello, opts: "-DFRANK_HDMI_BACKEND=lut -DFRANK_HDMI_LUT_DIRECT=OFF -DFRANK_HDMI_LUT_PAIRS=OFF"}
           - {board: M2, example: diag, opts: "-DFRANK_CONSOLE=uart"}
           - {board: NA, example: dual, opts: ""}
           - {board: NB, example: dual, opts: ""}
@@ -115,6 +122,17 @@ jobs:
           - {board: GB, example: runtime, opts: ""}
           - {board: XT, example: runtime, opts: ""}
           - {board: NA, example: runtime, opts: "-DFRANK_RUNTIME_BOARD=ON"}
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=vga -DFRANK_VGA_BACKEND=pio"}       # vga_scan (video-v2 phase 5)
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=vga -DFRANK_VGA_BACKEND=hstx_pwm"}
+          - {board: M1, example: video, opts: "-DFRANK_VIDEO_OUT=vga"}
+          - {board: M1, example: video, opts: "-DFRANK_VIDEO_OUT=auto"}
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=auto"}
+          - {board: DV, example: video, opts: "-DFRANK_VIDEO_OUT=auto -DFRANK_HDMI_BACKEND=lut"}
+          - {board: PC, example: video, opts: "-DFRANK_VIDEO_OUT=auto"}
+          - {board: M1, example: video, opts: "-DFRANK_VIDEO_OUT=tv"}
+          - {board: M1P1, example: video, opts: "-DFRANK_VIDEO_OUT=tv"}
+          - {board: M2, example: video, opts: "-DFRANK_VIDEO_OUT=tft"}
+          - {board: M1P1, example: video, opts: "-DFRANK_VIDEO_OUT=tft -DFRANK_TFT_PANEL=ili9341 -DFRANK_TFT_INVERT=ON"}
           - {board: TW, example: video, opts: "-DFRANK_ALLOW_UNSTABLE=ON"}   # unstable: no images, the code still builds
     steps:
       - uses: actions/checkout@v4
@@ -129,6 +147,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: for ex in hello video diag; do rm -rf b-$ex && cmake -S host -B b-$ex -DAPP_DIR=$PWD/examples/$ex && cmake --build b-$ex || exit 1; done
+      # the pure-C parts of the SDK (the mode catalogue) against their tests
+      - run: rm -rf b-tests && cmake -S tests -B b-tests && cmake --build b-tests && ctest --test-dir b-tests --output-on-failure
   # two real firmware on this SDK, their main with frank-sdk swapped for this
   # one: an SDK change that breaks the firmware breaks the gate. Errors only:
   # the firmware's own warnings are not this repository's

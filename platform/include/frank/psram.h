@@ -36,20 +36,37 @@ extern "C" {
 #define FRANK_SRAM_BSS   __attribute__((section(".sram_bss")))
 #endif
 
-/* The chip select for this chip's package: FRANK_PSRAM_CS, or the board's
- * FRANK_PSRAM_CS_RP2350A when an RP2350A sits in a socketed board. */
+/* The chip select in use, or before the probe the first of the board file's
+ * list that exists on this package (FRANK_PSRAM_CS_LIST; 47 is an RP2350B pin,
+ * so an RP2350A in the same socket gets the list's next). */
 unsigned frank_psram_cs(void);
 
 /* Reset the part, read its ID, set it up at the board's clock, find its size,
  * copy .psram_data and zero .psram_bss. When the part does not answer at the
  * board's clock it steps down (84, 66, 33 MHz) and keeps that as a cap for
- * every later frank_psram_retime(). Returns the size found (0: no PSRAM). */
+ * every later frank_psram_retime(). Returns the size found (0: no PSRAM).
+ * frank_psram_probe() at FRANK_PSRAM_MHZ. */
 size_t frank_psram_init(void);
 
 /* The same on a chip select and clock found at run time (FRANK_RUNTIME_BOARD:
  * the firmware has identified the board). Then frank_heap_add_psram() to let
  * malloc use it. Nothing may touch .psram_bss / .psram_data before this. */
 size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz);
+
+/* frank_psram_init_cs() on the board file's chip selects in their order
+ * (boards/<id>.yaml psram.cs, FRANK_PSRAM_CS_LIST: the package's own pin, the
+ * other package's, the carrier's PSRAM pads; a pin this package lacks is
+ * skipped), until one answers;
+ * frank_psram_cs() then names it. A failed pin is released. A pin another
+ * function owns at boot (the console UART's GPIO0 on M2 / PC) belongs to the
+ * chip found there: the firmware stops that function or lets it go dark. */
+size_t frank_psram_probe(unsigned max_mhz);
+
+/* After a failed probe: the chip select where a part answered the Read ID
+ * (APS6404: 0D 5D) and still failed the read-back at every speed, with that
+ * ID, or -1 when no candidate answered at all. The first says wiring or a part
+ * that is not APS6404-compatible, the second an empty socket. */
+int frank_psram_answered_cs(uint8_t *mfid, uint8_t *kgd);
 
 /* After clk_sys changed: the timing for the new clock, at most max_mhz
  * (and at most the cap). From RAM, with interrupts off inside. */

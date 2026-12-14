@@ -34,4 +34,53 @@
 #define SDCARD_PIO_SM (-1)        /* claimed at init */
 #endif
 
+/* Build options (a firmware's compile definitions): SDCARD_CLK_FAST_MHZ (30,
+ * default speed on the hardware-SPI path), SDCARD_HIGH_SPEED (1),
+ * SDCARD_READ_CRC (1: every block read is CRC-checked), SDCARD_READ_RETRIES (5). */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void disk_invalidate(void);
+
+/* Liveness probe for callers that generate no I/O of their own (the OSD menu
+ * can sit on screen for minutes). 1 = a card answered, 0 = gone — and in that
+ * case the drive is flagged STA_NOINIT, so the next mount runs a full
+ * CMD0/ACMD41 cycle, which a re-inserted (power-cycled) card requires. */
+int sdcard_alive(void);
+
+/* clk_sys changed (a firmware that changes clk_sys after the mount): re-derive the SPI clock for the
+ * new rate. Without it the divider computed at boot keeps running, i.e. SCK is
+ * scaled by new/old clock (252 -> 378 MHz put the PIO path at 30 MHz). */
+void sdcard_reclock(void);
+
+/* Enable/disable onboard LED (GPIO 25) blink on physical SD card access */
+void sdcard_set_led_blink(int enable);
+
+/* SD high-speed mode (CMD6, SCK up to 50 MHz; on the hardware-SPI path the
+ * even dividers of clk_peri under that). Live in both directions on a mounted
+ * card; default SDCARD_HIGH_SPEED (1). The driver only keeps a rate that passes its CRC16 self-test —
+ * g_sd_hs_mode / g_sd_sck_hz (sdcard.c) say what it settled on. */
+void sdcard_set_high_speed(int enable);
+
+/* FatFS hooks (called from ff.c): tag emulator-internal scratch files (under
+ * "/tmp/") at open so their I/O does not blink the onboard LED. fp is the FIL*
+ * (opaque here). set_active announces the FIL a read/write is about to serve;
+ * untag clears it on close. FatFS is single-threaded, so one active slot suffices. */
+void sdcard_led_tag(const void *fp, const char *path);
+void sdcard_led_untag(const void *fp);
+void sdcard_led_set_active(const void *fp);
+
+/* What the driver settled on: g_sd_hs_mode 0 = default speed, 0x80 = the card
+ * has no high speed, 0x81 = none passed the self-test, else the program (PIO)
+ * or the divider (SPI); g_sd_sck_hz the SCK now. Read errors (frank-castle). */
+extern volatile uint8_t  g_sd_hs_mode;
+extern volatile uint32_t g_sd_sck_hz;
+extern volatile uint32_t sd_crc_errors, sd_token_errors, sd_retries;
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif // _SDCARD_H_

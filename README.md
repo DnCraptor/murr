@@ -17,6 +17,7 @@ flash and check firmware on the bench.
 | `FZ` | FRANK Z0 | HDMI (HSTX) | TLV320 (I2S), PCM5122 DAC HAT, HDMI | PIO-USB |
 | `FN` | FRANK Nano | HDMI (HSTX) | HDMI | PIO-USB |
 | `Z0` | Waveshare RP2350-PiZero | HDMI (PIO) | PCM5122 DAC HAT, I2S module, PWM, HDMI | USB / PIO-USB (PS/2 when not PIO-USB), NES |
+| `DV` | Pimoroni Pico DV Demo Base + Pico Plus 2 (DVp2, pico-amiga's bench board) | HDMI (PIO) | I2S (PCM5100A), PWM, HDMI | USB, PS/2 |
 | `PC` | Olimex PICO-PC + Pico 2 | HDMI (HSTX), VGA | PWM, HDMI | USB, PS/2, NES |
 | `TW` | UKTailwind Pico Computer 3 — **unstable** (does not run 504 MHz; cmake refuses it unless `-DFRANK_ALLOW_UNSTABLE=ON`) | HDMI (HSTX) | PCM5102A (I2S), HDMI | USB (hub); PS/2, NES on its I/O header |
 | `OL` | Olimex RP2350pc (its own RP2350B; not the PICO-PC carrier) | HDMI (HSTX, its own pair order) | ES8311 (I2S), HDMI | USB (hub) |
@@ -27,9 +28,13 @@ flash and check firmware on the bench.
 
 Every HDMI output carries sound (data islands) or runs as DVI (`frank_video_set_dvi`); a
 board with HSTX pins can take the PIO back-end too (`-DFRANK_HDMI_BACKEND=pio`). Every HDMI
+board can take `-DFRANK_HDMI_BACKEND=lut`: PIO HDMI by lookup (pico-amiga's scanout), which
+runs the whole mode catalogue, window and line formats of the HSTX driver on PIO pins, with
+the firmware pumping the line builder on the video core (`frank_video_pump()`); its SRAM is
+set by three knobs ([docs/building.md](docs/building.md)). Every HDMI
 board can take `-DFRANK_HDMI_BACKEND=murm`: murm386's plain DVI over PIO (no data islands,
 preambles or guard bands), for the older DVI monitors the other two lose; no HDMI sound.
-`boards/unverified/` holds boards whose sources contradict themselves (Pimoroni Pico DV).
+`boards/unverified/` is for a board whose sources contradict each other, until a bench run settles it.
 
 `boards/fleet/` is the run-time side: every board frank-test can identify (14 and a
 fallback), its full pin map, capabilities and pin signature, generated into the C table
@@ -63,9 +68,9 @@ cd mcp && python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 | Library | Header | What |
 |---|---|---|
 | `frank_platform` | `frank/platform.h` | clocks, PSRAM, heap, console, reboot, hang recovery (always linked) |
-| `frank_video` | `frank/video.h` | 320x240 8-bit on HDMI (HSTX/PIO), VGA or composite; HDMI audio |
+| `frank_video` | `frank/video.h` | 320x240 8-bit on HDMI (HSTX/PIO), VGA or composite; HDMI audio; on HSTX a catalogue of modes (720x576@50, 800x600), a window and lines in the firmware's own format |
 | `frank_audio` | `frank/audio.h` | I2S (+TLV320), PWM, HDMI: one ring |
-| `frank_storage` | `frank/storage.h`, `frank/launch.h` | microSD over SPI or SDIO, FatFs R0.15; a USB stick as volume `1:` (`FRANK_USB_MSC`); launching UF2 firmware from the card (`LAUNCHER_KB`) |
+| `frank_storage` | `frank/storage.h`, `frank/launch.h` | microSD over SPI (high speed) or SDIO, FatFs R0.16; a USB stick as volume `1:` (`FRANK_USB_MSC`); launching UF2 firmware from the card (`LAUNCHER_KB`) |
 | `frank_input` | `frank/input.h` | USB host (native or PIO-USB), PS/2, NES pads |
 | `frank_link` | `frank/link.h` | the Next's master-slave link |
 
@@ -92,7 +97,7 @@ Video
   keyboard library's scan code tables
 
 Storage and memory
-- **ChaN**: [FatFs](http://elm-chan.org/fsw/ff/) R0.15
+- **ChaN**: [FatFs](http://elm-chan.org/fsw/ff/) R0.16
 - **Rabbit Hole Computing**: SDIO_RP2350, the SDIO card driver
 - **Elehobica**: the SPI SD card driver
 - **Doug Lea**: dlmalloc 2.8.6

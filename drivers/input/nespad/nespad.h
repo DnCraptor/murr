@@ -34,6 +34,12 @@ extern uint32_t nespad_state2; // (S)NES Joystick2
 extern bool nespad_begin(uint32_t cpu_khz, uint8_t clkPin, uint8_t dataPin,
                          uint8_t latPin);
 
+/* The same with the pins and the number of pads (1, or 2: data2 = data + 1)
+ * chosen at run time (frank_input_set_nespad_pins) */
+extern bool nespad_begin2(uint32_t cpu_khz, uint8_t clkPin, uint8_t dataPin,
+                          uint8_t latPin, uint8_t nInputs);
+extern void nespad_reclock(uint32_t cpu_khz);   /* after a clk_sys change */
+
 extern void nespad_read(void);
 extern void nespad_read_start(void);
 extern void nespad_read_finish(void);

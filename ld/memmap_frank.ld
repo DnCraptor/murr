@@ -13,7 +13,13 @@
  *  - PIO HDMI's two 4 KB-aligned tables first in SCRATCH_X and SCRATCH_Y;
  *  - .sram_bss* keeps marked data in SRAM when a firmware moves .bss to PSRAM;
  *  - the firmware must end below __frank_flash_reserve (the start of whatever
- *    the firmware keeps in flash after itself; default: the end of flash).
+ *    the firmware keeps in flash after itself; default: the end of flash);
+ *  - four INCLUDE points for a firmware's own fragments (frank_linker_fragments()
+ *    in CMake; the SDK's copies in ld/ are empty): frank_memory.ld inside
+ *    MEMORY, frank_ram_first.ld at ORIGIN(RAM) (a 64 KB-aligned window: the
+ *    LUT video backend, pico-amiga's .hdmi_lut), frank_post_data.ld after .data
+ *    and .tdata (code overlays with their load images in flash: pico-amiga's Musashi
+ *    handler sets, pico-speccy's windows), frank_post_bss.ld after .bss.
  * SPDX-License-Identifier: BSD-3-Clause (the SDK's licence)
  */
 /* Based on GCC ARM embedded samples.
@@ -42,6 +48,7 @@
 MEMORY
 {
     INCLUDE "pico_flash_region.ld"
+    INCLUDE "frank_memory.ld" /* frank-sdk: a firmware's own regions */
     /* frank-sdk: the main stack gets its own region at the top of main RAM.
        Its last 256 bytes stay out of the stack: murmulator-os2 starts a
        flashed firmware on the firmware's own initial stack pointer (the
@@ -182,6 +189,8 @@ SECTIONS
     __binary_info_end = .;
     . = ALIGN(4);
 
+    INCLUDE "frank_ram_first.ld" /* frank-sdk: a firmware's section at the start of RAM */
+
     .ram_vector_table (NOLOAD): {
         *(.ram_vector_table)
     } > RAM
@@ -250,6 +259,11 @@ SECTIONS
         /* All data end */
         __tdata_end = .;
     } > RAM AT> FLASH
+
+    /* frank-sdk: after .tdata, not between it and .data, so that .data's end
+     * reads as the SDK's (a firmware may edit the script around it) */
+    INCLUDE "frank_post_data.ld" /* frank-sdk: a firmware's sections after .data (code overlays) */
+
     PROVIDE(__data_end__ = .);
 
     /* __etext is (for backwards compatibility) the name of the .data init source pointer (...) */
@@ -277,6 +291,8 @@ SECTIONS
         . = ALIGN(4);
         __bss_end__ = .;
     } > RAM
+
+    INCLUDE "frank_post_bss.ld" /* frank-sdk: a firmware's sections after .bss */
 
     .heap (NOLOAD):
     {

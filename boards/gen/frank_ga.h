@@ -80,5 +80,6 @@ pico_board_cmake_set_default(PICO_RP2350_A2_SUPPORTED, 1)
 // pins and capabilities, named after their path in the YAML
 
 // PIO instance per driver, and the GPIO base each instance needs
+// (-DFRANK_PIO_<driver>=n and -DFRANK_PIO<n>_GPIO_BASE=16 override them)
 
 #endif // _BOARDS_FRANK_GA_H

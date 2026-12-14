@@ -4,7 +4,7 @@
 /  Configurations of FatFs Module
 /---------------------------------------------------------------------------*/
 
-#define FFCONF_DEF	80286	/* Revision ID */
+#define FFCONF_DEF	80386	/* Revision ID */
 
 /*---------------------------------------------------------------------------/
 / Function Configurations
@@ -181,6 +181,14 @@
 /   2: f_getcwd() function is available in addition to 1.
 */
 
+/* The deepest directory an exFAT path may descend (R0.16: follow_path() keeps a
+/  chain of the sub-directories it entered, exFAT having no ".." entries). Every
+/  absolute path on an exFAT volume is capped by it; ~12 bytes a level in each
+/  FATFS (pico-speccy's value). */
+#ifndef FF_PATH_DEPTH
+#define FF_PATH_DEPTH	16
+#endif
+
 
 /*---------------------------------------------------------------------------/
 / Drive/Volume Configurations
@@ -190,8 +198,12 @@
 /* Number of volumes (logical drives) to be used. (1-10) */
 
 
+/* MURR: "SD:" and "USB:" as names for drives 0 and 1 with FF_STR_VOLUME_ID 1
+ * (pico-amiga's paths); "0:" and "1:" work either way */
+#ifndef FF_STR_VOLUME_ID
 #define FF_STR_VOLUME_ID	0
-#define FF_VOLUME_STRS		"RAM","NAND","CF","SD","SD2","USB","USB2","USB3"
+#endif
+#define FF_VOLUME_STRS		"SD","USB"
 /* FF_STR_VOLUME_ID switches support for volume ID in arbitrary strings.
 /  When FF_STR_VOLUME_ID is set to 1 or 2, arbitrary strings can be used as drive
 /  number in the path name. FF_VOLUME_STRS defines the volume ID strings for each
@@ -304,6 +316,7 @@
 
 
 #define FF_FS_REENTRANT	0
+#define FF_SYNC_t		HANDLE
 #define FF_FS_TIMEOUT	1000
 /* The option FF_FS_REENTRANT switches the re-entrancy (thread safe) of the FatFs
 /  module itself. Note that regardless of this option, file access to different

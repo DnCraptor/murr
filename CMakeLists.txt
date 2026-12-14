@@ -33,6 +33,7 @@ list(TRANSFORM _psram PREPEND ${FRANK_SDK_DIR}/platform/)
 target_sources(frank_platform INTERFACE
     ${_clocks}
     ${FRANK_SDK_DIR}/platform/console.c
+    ${FRANK_SDK_DIR}/platform/console_uart.c
     ${_flash_config}
     ${FRANK_SDK_DIR}/platform/heap.c
     ${FRANK_SDK_DIR}/platform/init.c
@@ -62,17 +63,64 @@ target_compile_definitions(frank_platform INTERFACE
     # for time-critical code and the PIO HDMI palette table
     PICO_CORE1_STACK_SIZE=0
 )
+# cmake -DFRANK_CPU_MHZ=378 (FRANK_VREG=VREG_VOLTAGE_1_80, FRANK_PSRAM_MHZ, ...): the
+# board header's clock values, overridden for every source of the firmware (the
+# header's #ifndef yields; at a clock other than the board's tuned one it falls
+# back to the safe PSRAM / flash maxima). The bench's way to run one firmware at
+# 378 / 504 / 540 (examples/video, docs/migrations/video-v2.md phase 2).
+foreach(_v FRANK_CPU_MHZ FRANK_VREG FRANK_PSRAM_MHZ FRANK_FLASH_MHZ FRANK_PSRAM_RXDELAY FRANK_FLASH_RXDELAY)
+    if(DEFINED ${_v} AND NOT "${${_v}}" STREQUAL "")
+        target_compile_definitions(frank_platform INTERFACE ${_v}=${${_v}})
+        message(STATUS "frank-sdk: ${_v}=${${_v}} (the board header's value overridden)")
+    endif()
+endforeach()
 
 # ---- video: HDMI over HSTX or PIO, as the board needs (frank/video.h) ----
 add_library(frank_video INTERFACE)
-target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/frank_video.c)
+target_sources(frank_video INTERFACE
+    ${FRANK_SDK_DIR}/drivers/video/frank_video.c
+    ${FRANK_SDK_DIR}/drivers/video/frank_video_modes.c   # the catalogue of modes: pure C
+)
 target_include_directories(frank_video INTERFACE
     ${FRANK_SDK_DIR}/drivers/video/include
     ${FRANK_SDK_DIR}/drivers/video/hstx      # hstx_packet.h is shared by both
 )
-# the output: hdmi (default), vga or composite, one per build (shared pins)
-set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga or composite")
-set_property(CACHE FRANK_VIDEO_OUT PROPERTY STRINGS hdmi vga composite)
+# the output: hdmi (default), vga or composite, one per build (shared pins); or
+# auto: HDMI and VGA in one image, the pins probed at frank_video_init
+# (frank_video_probe) or the firmware's choice (frank_video_select_output):
+# frank_video.c twice (the HDMI side as FRANK_HDMI_BACKEND says, the VGA side
+# vga_scan's, FRANK_VGA_BACKEND pio or hstx_pwm), frank_video_auto.c the API
+# tv: 15 kHz RGB with composite sync on the VGA ladder (SCART RGB; pico-speccy's
+# drivers/tv), PAL or NTSC lines; tft: an ST7789 or ILI9341 320x240 panel over
+# PIO SPI (pico-speccy's drivers/st7789), FRANK_TFT_PANEL / FRANK_TFT_INVERT
+set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga, composite, tv, tft or auto (hdmi and vga)")
+set_property(CACHE FRANK_VIDEO_OUT PROPERTY STRINGS hdmi vga composite tv tft auto)
+if(FRANK_VIDEO_OUT STREQUAL "auto")
+    if(FRANK_BOARD_VGA_BASE STREQUAL "" OR FRANK_BOARD_VIDEO_BACKEND STREQUAL "")
+        message(FATAL_ERROR "frank-sdk: FRANK_VIDEO_OUT=auto needs HDMI and VGA on ${FRANK_BOARD} (video.hdmi, video.vga)")
+    endif()
+    if(FRANK_BOARD_VGA_BASE STREQUAL "12" AND NOT FRANK_BOARD_MCU STREQUAL "rp2040")
+        set(_vga_default hstx_pwm)
+    else()
+        set(_vga_default pio)
+    endif()
+    set(FRANK_VGA_BACKEND "${_vga_default}" CACHE STRING "VGA back-end: hstx (DispHSTX), hstx_pwm or pio")
+    if(NOT FRANK_VGA_BACKEND STREQUAL "pio" AND NOT FRANK_VGA_BACKEND STREQUAL "hstx_pwm")
+        message(FATAL_ERROR "frank-sdk: FRANK_VIDEO_OUT=auto takes FRANK_VGA_BACKEND=pio or hstx_pwm (vga_scan), not ${FRANK_VGA_BACKEND}")
+    endif()
+    if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm" AND (FRANK_BOARD_MCU STREQUAL "rp2040" OR NOT FRANK_BOARD_VGA_BASE STREQUAL "12"))
+        message(FATAL_ERROR "frank-sdk: FRANK_VGA_BACKEND=hstx_pwm needs an RP2350 with the ladder on GPIO12-19; use pio")
+    endif()
+    target_sources(frank_video INTERFACE
+        ${FRANK_SDK_DIR}/drivers/video/frank_video_vga.c
+        ${FRANK_SDK_DIR}/drivers/video/frank_video_auto.c
+        ${FRANK_SDK_DIR}/drivers/video/vga/vga_scan.c)
+    target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga ${FRANK_SDK_DIR}/drivers/video)
+    target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_AUTO=1)
+    if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm")
+        target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_AUTO_VGA_HSTX_PWM=1)
+    endif()
+endif()
 if(FRANK_BOARD_MCU STREQUAL "rp2040")
     if(FRANK_VIDEO_OUT STREQUAL "composite" AND FRANK_BOARD_COMPOSITE_BASE STREQUAL "")
         message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD} has no composite pinout")
@@ -83,16 +131,21 @@ if(FRANK_BOARD_MCU STREQUAL "rp2040")
 endif()
 if(FRANK_VIDEO_OUT STREQUAL "vga")
     # hstx: Miroslav Nemecek's DispHSTX (frank-nes, frank-msx), GPIO12-19 only,
-    # time-dithered colour; pio: any pin base (M1's GPIO6), the Murmulator's
-    # 2-bit ladder with a 2-pixel dither. The default: hstx where the ladder
-    # is on GPIO12-19.
+    # time-dithered colour, 640x480 and rows only; pio and hstx_pwm: vga_scan
+    # (drivers/video/vga), the catalogue's VGA rows, the window, lines, the
+    # colour modes (frank_video_set_vga_colour): pio on any pin base (M1's
+    # GPIO6), Bayer 2x2 by default; hstx_pwm the serializer on GPIO12-19, PWM
+    # inside each pixel. The default: hstx where the ladder is on GPIO12-19.
     if(FRANK_BOARD_VGA_BASE STREQUAL "12" AND NOT FRANK_BOARD_MCU STREQUAL "rp2040")
         set(_vga_default hstx)
     else()
         set(_vga_default pio)
     endif()
-    set(FRANK_VGA_BACKEND "${_vga_default}" CACHE STRING "VGA back-end: hstx (DispHSTX) or pio")
-    set_property(CACHE FRANK_VGA_BACKEND PROPERTY STRINGS hstx pio)
+    set(FRANK_VGA_BACKEND "${_vga_default}" CACHE STRING "VGA back-end: hstx (DispHSTX), hstx_pwm or pio")
+    set_property(CACHE FRANK_VGA_BACKEND PROPERTY STRINGS hstx hstx_pwm pio)
+    if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm" AND (FRANK_BOARD_MCU STREQUAL "rp2040" OR NOT FRANK_BOARD_VGA_BASE STREQUAL "12"))
+        message(FATAL_ERROR "frank-sdk: FRANK_VGA_BACKEND=hstx_pwm needs an RP2350 with the ladder on GPIO12-19; use pio")
+    endif()
     if(FRANK_VGA_BACKEND STREQUAL "hstx")
         if(FRANK_BOARD_MCU STREQUAL "rp2040")
             message(FATAL_ERROR "frank-sdk: RP2040 has no HSTX; use FRANK_VGA_BACKEND=pio")
@@ -149,11 +202,46 @@ if(FRANK_VIDEO_OUT STREQUAL "vga")
         set_source_files_properties(${_dh}/disphstx.c PROPERTIES COMPILE_OPTIONS
             "-Wno-unused-function;-Wno-unused-variable;-Wno-unused-parameter;-Wno-unused-but-set-variable;-Wno-sign-compare;-Wno-incompatible-pointer-types;-Wno-int-conversion;-Wno-pointer-sign")
     else()
-        target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga_pio/vga_pio.c)
-        target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga_pio)
-        target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_VGA_PIO=1)
+        target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga/vga_scan.c)
+        target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/vga)
+        target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_VGA_SCAN=1)
+        if(FRANK_VGA_BACKEND STREQUAL "hstx_pwm")
+            target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_VGA_HSTX_PWM=1)
+        endif()
     endif()
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_OUT_VGA=1)
+elseif(FRANK_VIDEO_OUT STREQUAL "tv")
+    if(FRANK_BOARD_VGA_BASE STREQUAL "")
+        message(FATAL_ERROR "frank-sdk: FRANK_VIDEO_OUT=tv drives the VGA ladder: ${FRANK_BOARD} has none (video.vga)")
+    endif()
+    target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/tv/tv_rgb.c)
+    target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/tv)
+    target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_OUT_TV=1)
+elseif(FRANK_VIDEO_OUT STREQUAL "tft")
+    if(FRANK_BOARD_TFT_CS STREQUAL "")
+        message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD} has no TFT pinout (video.tft)")
+    endif()
+    set(FRANK_TFT_PANEL "st7789" CACHE STRING "TFT panel: st7789 or ili9341")
+    set_property(CACHE FRANK_TFT_PANEL PROPERTY STRINGS st7789 ili9341)
+    option(FRANK_TFT_INVERT "TFT: the panel's colour inversion on (INVON)" OFF)
+    if(FRANK_TFT_PANEL STREQUAL "ili9341")
+        set(_tft_ili 1)
+    elseif(FRANK_TFT_PANEL STREQUAL "st7789")
+        set(_tft_ili 0)
+    else()
+        message(FATAL_ERROR "frank-sdk: FRANK_TFT_PANEL: st7789 or ili9341, not ${FRANK_TFT_PANEL}")
+    endif()
+    if(FRANK_TFT_INVERT)
+        set(_tft_inv 1)
+    else()
+        set(_tft_inv 0)
+    endif()
+    target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/tft/tft_spi.c)
+    target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/tft)
+    target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_OUT_TFT=1
+        FRANK_TFT_ILI9341=${_tft_ili} FRANK_TFT_INVERT=${_tft_inv})
+    target_link_libraries(frank_video INTERFACE hardware_pwm)
+    pico_generate_pio_header(frank_video ${FRANK_SDK_DIR}/drivers/video/tft/tft_spi.pio)
 elseif(FRANK_VIDEO_OUT STREQUAL "composite")
     target_sources(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/composite/composite_tv.c)
     target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/composite)
@@ -163,22 +251,89 @@ endif()
 # the board's back-end, or PIO on an HSTX board (HSTX only reaches GPIO12-19);
 # murm on any board: murm386's plain DVI over PIO, for the older DVI monitors
 # the other two lose (no HDMI sound, 320x240 only, clk_sys a multiple of 252 MHz)
-set(FRANK_HDMI_BACKEND "${FRANK_BOARD_VIDEO_BACKEND}" CACHE STRING "HDMI back-end: hstx, pio or murm")
-set_property(CACHE FRANK_HDMI_BACKEND PROPERTY STRINGS hstx pio murm)
+# lut on any board: PIO HDMI by lookup (drivers/video/pio/hdmi_lut.c, pico-amiga's
+# video_pio.c): the catalogue of modes, a window, lines in the firmware's own format
+# with a palette per line, 4096 colours, the audio islands; opt-in on the PIO boards
+# (pio stays their default until it has been measured at hdmi_pio's size:
+# docs/migrations/video-v2.md), and the way to run the catalogue on a PIO board.
+# Its SRAM is set by its knobs (docs/building.md): the entry window of
+# FRANK_HDMI_LUT_PAGES pages (1: one palette a frame, 3..5: a page a line) of the
+# widest picture (FRANK_HDMI_LUT_PIC_W), the colour map for RGB444 / RGB555 lines
+# (FRANK_HDMI_LUT_DIRECT), the tables for two colours in one slot, hires lines and
+# the x3 / x1.5 scales (FRANK_HDMI_LUT_PAIRS), and the kernels built: one per
+# scale (FRANK_HDMI_LUT_SCALES) and format (FRANK_HDMI_LUT_FORMATS) in SRAM.
+set(FRANK_HDMI_BACKEND "${FRANK_BOARD_VIDEO_BACKEND}" CACHE STRING "HDMI back-end: hstx, pio, lut or murm")
+set_property(CACHE FRANK_HDMI_BACKEND PROPERTY STRINGS hstx pio lut murm)
 if(FRANK_HDMI_BACKEND STREQUAL "hstx" AND NOT FRANK_BOARD_VIDEO_BACKEND STREQUAL "hstx")
-    message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD}'s HDMI pins are out of HSTX's reach: FRANK_HDMI_BACKEND=pio")
+    message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD}'s HDMI pins are out of HSTX's reach: FRANK_HDMI_BACKEND=pio or lut")
 endif()
 if(FRANK_HDMI_BACKEND STREQUAL "pio" AND FRANK_BOARD_VIDEO_BACKEND STREQUAL "hstx")
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_USE_PIO=1)
+endif()
+set(FRANK_HDMI_LUT_PAGES 5 CACHE STRING "LUT HDMI: pages of the entry window (1, or 3..5: a page a line)")
+option(FRANK_HDMI_LUT_DIRECT "LUT HDMI: RGB444 / RGB555 lines (the colour map, 8 KB)" ON)
+option(FRANK_HDMI_LUT_PAIRS "LUT HDMI: two colours in a slot (hires lines, x3 / x1.5; 12 KB of tables)" ON)
+set(FRANK_HDMI_LUT_PIC_W 0 CACHE STRING "LUT HDMI: the widest picture a page holds, output pixels (0: the widest line, FRANK_VIDEO_MAX_W)")
+set(FRANK_HDMI_LUT_SCALES "1;2;3;4;1.5" CACHE STRING "LUT HDMI: the scales built (a kernel each in SRAM), of 1 2 3 4 1.5")
+set(FRANK_HDMI_LUT_FORMATS "pal8;pal4;rgb444;rgb555" CACHE STRING "LUT HDMI: the line formats built (a kernel each per scale)")
+if(FRANK_HDMI_BACKEND STREQUAL "lut")
+    set(_lut_scales 0)
+    foreach(_s IN LISTS FRANK_HDMI_LUT_SCALES)
+        if(_s STREQUAL "1")
+            math(EXPR _lut_scales "${_lut_scales} | 1")
+        elseif(_s STREQUAL "2")
+            math(EXPR _lut_scales "${_lut_scales} | 2")
+        elseif(_s STREQUAL "3")
+            math(EXPR _lut_scales "${_lut_scales} | 4")
+        elseif(_s STREQUAL "4")
+            math(EXPR _lut_scales "${_lut_scales} | 8")
+        elseif(_s STREQUAL "1.5")
+            math(EXPR _lut_scales "${_lut_scales} | 16")
+        else()
+            message(FATAL_ERROR "frank-sdk: FRANK_HDMI_LUT_SCALES: '${_s}' is not a scale (1 2 3 4 1.5)")
+        endif()
+    endforeach()
+    set(_lut_formats 0)
+    foreach(_f IN LISTS FRANK_HDMI_LUT_FORMATS)
+        string(TOLOWER "${_f}" _f)
+        if(_f STREQUAL "pal8")
+            math(EXPR _lut_formats "${_lut_formats} | 1")
+        elseif(_f STREQUAL "pal4")
+            math(EXPR _lut_formats "${_lut_formats} | 2")
+        elseif(_f STREQUAL "rgb444")
+            math(EXPR _lut_formats "${_lut_formats} | 4")
+        elseif(_f STREQUAL "rgb555")
+            math(EXPR _lut_formats "${_lut_formats} | 8")
+        else()
+            message(FATAL_ERROR "frank-sdk: FRANK_HDMI_LUT_FORMATS: '${_f}' is not a format (pal8 pal4 rgb444 rgb555)")
+        endif()
+    endforeach()
+    if(_lut_scales EQUAL 0 OR _lut_formats EQUAL 0)
+        message(FATAL_ERROR "frank-sdk: the LUT needs a scale and a format (FRANK_HDMI_LUT_SCALES, FRANK_HDMI_LUT_FORMATS)")
+    endif()
+    if(FRANK_HDMI_LUT_DIRECT)
+        set(_lut_direct 1)
+    else()
+        set(_lut_direct 0)
+    endif()
+    if(FRANK_HDMI_LUT_PAIRS)
+        set(_lut_pairs 1)
+    else()
+        set(_lut_pairs 0)
+    endif()
+    target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_HDMI_LUT=1
+        FRANK_HDMI_LUT_PAGES=${FRANK_HDMI_LUT_PAGES} FRANK_HDMI_LUT_DIRECT=${_lut_direct}
+        FRANK_HDMI_LUT_PAIRS=${_lut_pairs} FRANK_HDMI_LUT_PIC_W=${FRANK_HDMI_LUT_PIC_W}
+        FRANK_HDMI_LUT_SCALES=${_lut_scales} FRANK_HDMI_LUT_FORMATS=${_lut_formats})
 endif()
 # DVI on the HDMI back-end (hstx or pio), as murm386's HSTX driver does it: the
 # same lines with nothing of HDMI's in them, so no HDMI sound. Without it the
 # link is DVI only while the sound is not on HDMI (frank_audio).
 option(FRANK_HDMI_DVI "HDMI back-end in DVI for good (no data islands, no HDMI sound)" OFF)
-if(FRANK_HDMI_DVI AND FRANK_VIDEO_OUT STREQUAL "hdmi" AND NOT FRANK_HDMI_BACKEND STREQUAL "murm")
+if(FRANK_HDMI_DVI AND (FRANK_VIDEO_OUT STREQUAL "hdmi" OR FRANK_VIDEO_OUT STREQUAL "auto") AND NOT FRANK_HDMI_BACKEND STREQUAL "murm")
     target_compile_definitions(frank_video INTERFACE FRANK_VIDEO_DVI=1)
 endif()
-if(NOT FRANK_VIDEO_OUT STREQUAL "hdmi")
+if(NOT FRANK_VIDEO_OUT STREQUAL "hdmi" AND NOT FRANK_VIDEO_OUT STREQUAL "auto")
     # no HDMI sources
 elseif(FRANK_HDMI_BACKEND STREQUAL "murm")
     if(FRANK_BOARD_VIDEO_BACKEND STREQUAL "")
@@ -196,6 +351,15 @@ elseif(FRANK_HDMI_BACKEND STREQUAL "hstx")
 elseif(FRANK_HDMI_BACKEND STREQUAL "pio")
     target_sources(frank_video INTERFACE
         ${FRANK_SDK_DIR}/drivers/video/pio/hdmi_pio.c
+        ${FRANK_SDK_DIR}/drivers/video/hstx/hstx_packet.c
+    )
+    target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/pio)
+elseif(FRANK_HDMI_BACKEND STREQUAL "lut")
+    if(FRANK_BOARD_VIDEO_BACKEND STREQUAL "")
+        message(FATAL_ERROR "frank-sdk: ${FRANK_BOARD} has no HDMI")
+    endif()
+    target_sources(frank_video INTERFACE
+        ${FRANK_SDK_DIR}/drivers/video/pio/hdmi_lut.c
         ${FRANK_SDK_DIR}/drivers/video/hstx/hstx_packet.c
     )
     target_include_directories(frank_video INTERFACE ${FRANK_SDK_DIR}/drivers/video/pio)
@@ -256,14 +420,35 @@ function(frank_firmware target)
     else()
         pico_set_linker_script(${target} ${FRANK_SDK_DIR}/ld/memmap_frank.ld)
     endif()
+    # the script's INCLUDE fragments: the SDK's empty ones unless frank_linker_fragments()
     target_link_options(${target} PRIVATE
+        "LINKER:-L${FRANK_SDK_DIR}/ld"
         -Wl,--wrap=panic
         -Wl,--wrap=__cxa_allocate_exception
         -Wl,--print-memory-usage
     )
+    pico_add_link_depend(${target} ${FRANK_SDK_DIR}/ld/frank_memory.ld ${FRANK_SDK_DIR}/ld/frank_ram_first.ld
+        ${FRANK_SDK_DIR}/ld/frank_post_data.ld ${FRANK_SDK_DIR}/ld/frank_post_bss.ld)
     string(TOLOWER "${FRANK_BOARD}" _bl)
     set_target_properties(${target} PROPERTIES OUTPUT_NAME "${_bl}_${FW_NAME}")
     pico_add_extra_outputs(${target})
+endfunction()
+
+# frank_linker_fragments(<target> <dir>): the firmware's own copies of the
+# linker script's INCLUDE fragments, from <dir> (any it does not have stay the
+# SDK's empty ones): frank_memory.ld (extra MEMORY regions), frank_ram_first.ld
+# (a section at ORIGIN(RAM), 64 KB-aligned: the LUT video backend's entry window,
+# pico-amiga's .hdmi_lut), frank_post_data.ld (after .data: code overlays with
+# their load images in flash, pico-amiga's Musashi handler sets), frank_post_bss.ld
+# (after .bss). Works with the plain script and after frank_linker_script().
+function(frank_linker_fragments target dir)
+    get_filename_component(dir "${dir}" ABSOLUTE)
+    target_link_options(${target} BEFORE PRIVATE "LINKER:-L${dir}")
+    foreach(_f frank_memory.ld frank_ram_first.ld frank_post_data.ld frank_post_bss.ld)
+        if(EXISTS ${dir}/${_f})
+            pico_add_link_depend(${target} ${dir}/${_f})
+        endif()
+    endforeach()
 endfunction()
 
 # frank_linker_script(<target> [STACK_KB <n>] [BSS_OVERLAY <objlib>...]):
@@ -520,7 +705,8 @@ endif()
 if(FRANK_NO_I2S)
     target_compile_definitions(frank_input INTERFACE FRANK_NO_I2S=1)
 endif()
-target_sources(frank_input INTERFACE ${FRANK_SDK_DIR}/drivers/input/frank_input.c)
+target_sources(frank_input INTERFACE ${FRANK_SDK_DIR}/drivers/input/frank_input.c
+    ${FRANK_SDK_DIR}/drivers/input/vkeys.c)   # frank/vkeys.h: the menus' key vocabulary, pure C
 target_include_directories(frank_input INTERFACE ${FRANK_SDK_DIR}/drivers/input/include)
 target_link_libraries(frank_input INTERFACE frank_platform hardware_pio hardware_clocks)
 if(FRANK_BOARD_HAS_PS2)

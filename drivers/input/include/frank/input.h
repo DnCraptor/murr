@@ -11,9 +11,11 @@
  *              (frank-war2/castle's driver: vendor layouts, a report parser);
  *   PS/2       keyboard and mouse on one PIO (frank-dos); the keyboard's set-2
  *              codes come out as HID usage codes, like a USB keyboard's;
- *   NES/SNES   up to two pads on the shared latch/clock (frank-dos).
+ *   NES/SNES   up to two pads on the shared latch/clock (frank-dos), the SNES
+ *              pad's 12 buttons (pico-speccy).
  * Keys are HID usage codes (class/hid/hid.h HID_KEY_*). Gamepad buttons are the
- * FRANK_PAD_* bits below, the same for every kind of pad.
+ * FRANK_PAD_* bits below, the same for every kind of pad. A menu that wants one
+ * named-key stream from all of them: frank/vkeys.h.
  *
  * USB host on the native port leaves no USB console: build with the UART
  * console (-uart), or put the host on PIO-USB and keep the CDC console
@@ -54,6 +56,16 @@ typedef struct {
     uint8_t modifiers;  /* HID modifier bits after this event */
 } frank_key_t;
 
+/* Before frank_input_init(), for a firmware that moves a device at run time (a
+ * UART log on the keyboard's pins, a DAC board's I2C on them): the PS/2
+ * keyboard's clock pin (data = clock + 1; -1 = the board's), and whether the
+ * NES pads are read at all (false: their pins have another use this boot). */
+void frank_input_set_ps2_kbd_pin(int clk);
+void frank_input_set_nespad(bool on);
+/* Before frank_input_init(): the NES/SNES pads' pins when the firmware's wiring
+ * is not the board file's (pads: 1, or 2 with the second pad's data on data + 1;
+ * pins above GPIO31 move the block's gpio_base to 16). */
+void frank_input_set_nespad_pins(int clk, int data, int latch, int pads);
 void frank_input_init(void);
 /* From the main loop (core 0), every pass or frame. In the first
  * FRANK_INPUT_DEL_DVI_MS after boot (6 s; 0: off), DEL or keypad DEL held

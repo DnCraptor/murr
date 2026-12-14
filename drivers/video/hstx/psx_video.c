@@ -6,10 +6,19 @@
  * frank-react: VESA 800x600@72 (50.4 MHz pixel clock from clk_hstx 252 MHz,
  * +H +V sync), sync polarity on lane 0 only, resync threshold from the mode.
  * The data islands' TERC4 sync bits follow the mode's polarity (hstx_packet.c).
- * The mode is chosen at run time (psxv_set_mode): 800x600@72 or VESA 640x480@60
- * (25.2 MHz from clk_hstx 126 MHz, -H -V sync).
+ * frank-sdk: the mode is a row of frank/video.h's catalogue (psxv_set_mode
+ * picks 800x600@72 or 640x480@60 from it at the running clk_sys) or the
+ * caller's own row (psxv_set_timing): any pixel clock of clk_sys / 5, 10, 15
+ * or 20, syncs of either polarity per axis, the VIC and aspect in the AVI
+ * InfoFrame; RGB444 pixels beside BGR555 (psxv_set_pixel_format); a line
+ * counter (psxv_lines). The command lists keep pico_hdmi's RAW_REPEAT
+ * blanking, as the bench verified it on FRANK Next (docs/provenance.md);
+ * pico-amiga's scanout paces its blank lines word by word instead, after a
+ * failure on PCp2 / MURM2 that frank-sdk's boards never showed
+ * (docs/migrations/video-v2.md).
  */
 #include "psx_video.h"
+#include "frank/video.h"
 
 #include "hstx_data_island_queue.h"
 #include "hstx_packet.h"
@@ -30,24 +39,9 @@
 #include <math.h>
 #include <string.h>
 
-typedef struct {
-    uint16_t h_fp, h_sync, h_bp, h_active;
-    uint16_t v_fp, v_sync, v_bp, v_active;
-    bool sync_positive;
-    uint32_t pixel_hz;      // clk_hstx is 5x this (CSR_CLKDIV 5)
-} psxv_mode_t;
-
-static const psxv_mode_t modes[] = {
-    // VESA 800x600 @ 72 Hz (DMT 0x0A): 50.0 MHz nominal, here 50.4 MHz
-    // (1040 x 666 -> 48.46 kHz, 72.8 Hz), +H +V sync; clk_hstx 252 MHz (sys 504 / 2)
-    {56, 120, 64, 800, 37, 6, 23, 600, true, 50400000u},
-    // VESA 640x480 @ 60 Hz (DMT 0x04): 25.175 MHz nominal, here 25.2 MHz
-    // (800 x 525 -> 31.5 kHz, 60 Hz), -H -V sync; clk_hstx 126 MHz
-    {16, 96, 48, 640, 10, 2, 33, 480, false, 25200000u},
-};
 /* the mode in use: a copy in SRAM (the line IRQ reads it, never flash) */
-static psxv_mode_t cur_mode;
-static const psxv_mode_t *md_sel = &modes[0];
+static frank_timing_t cur_mode;
+static frank_timing_t sel_mode;   /* the one asked for, applied by apply_mode() */
 #define md (&cur_mode)
 
 #define MODE_H_FRONT_PORCH (md->h_fp)
@@ -58,7 +52,8 @@ static const psxv_mode_t *md_sel = &modes[0];
 #define MODE_V_SYNC_WIDTH (md->v_sync)
 #define MODE_V_BACK_PORCH (md->v_bp)
 #define MODE_V_ACTIVE_LINES (md->v_active)
-#define MODE_SYNC_POSITIVE (md->sync_positive)
+#define MODE_HSYNC_POSITIVE (!md->hsync_neg)
+#define MODE_VSYNC_POSITIVE (!md->vsync_neg)
 #define MODE_PIXEL_HZ (md->pixel_hz)
 #define MODE_H_TOTAL_PIXELS (MODE_H_FRONT_PORCH + MODE_H_SYNC_WIDTH + MODE_H_BACK_PORCH + MODE_H_ACTIVE_PIXELS)
 #define MODE_V_TOTAL_LINES (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH + MODE_V_BACK_PORCH + MODE_V_ACTIVE_LINES)
@@ -67,7 +62,7 @@ static const psxv_mode_t *md_sel = &modes[0];
 #ifdef PSXV_MAX_W
 #define MODE_MAX_H_ACTIVE PSXV_MAX_W
 #else
-#define MODE_MAX_H_ACTIVE 800
+#define MODE_MAX_H_ACTIVE FRANK_VIDEO_MAX_W   /* frank/video.h: 800, or the firmware's */
 #endif
 
 // A frame shorter than 80 % of the mode's period means the DMA lost its place
@@ -106,28 +101,46 @@ static uint32_t mode_resync_us;
 #define TMDS_CTRL_10 0x154u // vsync=1 hsync=0
 #define TMDS_CTRL_11 0x2abu // vsync=1 hsync=1
 
-// Lane 0 carries the syncs. In the names below V1/H1 mean "sync inactive"
-// and V0/H0 "sync pulse" (the levels of a -/- mode); with positive sync the
-// wire levels are the opposite. Lanes 1 and 2 carry CTL bits: never inverted.
-#define L0_POS(v, h) ((v) ? ((h) ? TMDS_CTRL_00 : TMDS_CTRL_01) : ((h) ? TMDS_CTRL_10 : TMDS_CTRL_11))
-#define L0_NEG(v, h) ((v) ? ((h) ? TMDS_CTRL_11 : TMDS_CTRL_10) : ((h) ? TMDS_CTRL_01 : TMDS_CTRL_00))
-#define L0(v, h) (MODE_SYNC_POSITIVE ? L0_POS(v, h) : L0_NEG(v, h))
-
-// Sync symbols: Lane 0 carries sync, Lanes 1&2 are always CTRL_00
-#define SYNC_V0_H0 (L0(0, 0) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-#define SYNC_V0_H1 (L0(0, 1) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-#define SYNC_V1_H0 (L0(1, 0) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-#define SYNC_V1_H1 (L0(1, 1) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-
+/* Lane 0 carries the syncs. The symbols below are made for the mode
+ * (apply_mode): V1/H1 mean "sync inactive" and V0/H0 "sync pulse"; the wire
+ * level of each follows its own polarity. Lanes 1 and 2 carry CTL bits:
+ * never inverted. In SRAM: the line IRQ reads them. */
+static uint32_t sync_v0h0, sync_v0h1, sync_v1h0, sync_v1h1;
+static uint32_t preamble_v0h0, preamble_v1h0, vpreamble_v0h1, vpreamble_v1h1;
+#define SYNC_V0_H0 sync_v0h0
+#define SYNC_V0_H1 sync_v0h1
+#define SYNC_V1_H0 sync_v1h0
+#define SYNC_V1_H1 sync_v1h1
 // Data Island preamble: Lane 0 = sync, Lanes 1&2 = CTRL_01 pattern
 // Per HDMI 1.3a Table 5-2: CTL0=1, CTL1=0, CTL2=1, CTL3=0
-#define PREAMBLE_V0_H0 (L0(0, 0) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20))
-#define PREAMBLE_V1_H0 (L0(1, 0) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20))
-
+#define PREAMBLE_V0_H0 preamble_v0h0
+#define PREAMBLE_V1_H0 preamble_v1h0
 // Video preamble: Lane 0 = sync, Lane 1 = CTRL_01, Lane 2 = CTRL_00
 // Per HDMI 1.3a Table 5-2: CTL0=1, CTL1=0, CTL2=0, CTL3=0
-#define VIDEO_PREAMBLE_V0_H1 (L0(0, 1) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20))
-#define VIDEO_PREAMBLE_V1_H1 (L0(1, 1) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20))
+#define VIDEO_PREAMBLE_V0_H1 vpreamble_v0h1
+#define VIDEO_PREAMBLE_V1_H1 vpreamble_v1h1
+
+/* lane 0's control symbol for a sync state: v / h = 1 in the pulse */
+static uint32_t lane0_sym(bool v_pulse, bool h_pulse)
+{
+    static const uint32_t ctrl[4] = {TMDS_CTRL_00, TMDS_CTRL_01, TMDS_CTRL_10, TMDS_CTRL_11};
+    const int h_level = h_pulse == MODE_HSYNC_POSITIVE;   /* pulse high with positive sync, idle high with negative */
+    const int v_level = v_pulse == MODE_VSYNC_POSITIVE;
+    return ctrl[v_level << 1 | h_level];
+}
+
+static void build_sync_symbols(void)
+{
+    /* V1 = no vsync pulse, H1 = no hsync pulse */
+    sync_v1h1 = lane0_sym(false, false) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20);
+    sync_v1h0 = lane0_sym(false, true) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20);
+    sync_v0h1 = lane0_sym(true, false) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20);
+    sync_v0h0 = lane0_sym(true, true) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20);
+    preamble_v1h0 = lane0_sym(false, true) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20);
+    preamble_v0h0 = lane0_sym(true, true) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20);
+    vpreamble_v1h1 = lane0_sym(false, false) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20);
+    vpreamble_v0h1 = lane0_sym(true, false) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20);
+}
 
 // Video guard band: Per HDMI 1.3a Table 5-5
 // CH0 = 0b1011001100 (0x2CC), CH1 = 0b0100110011 (0x133), CH2 = 0b1011001100 (0x2CC)
@@ -169,16 +182,24 @@ static bool dvi_mode = true;
 /* frank-sdk: asked for, taken at the top of a frame (or at once before the start) */
 static volatile bool dvi_req = true;
 
+static int pix_fmt = PSXV_FMT_BGR555;
+static int avi_aspect;
+
 static uint16_t blank_line[MODE_MAX_H_ACTIVE] __attribute__((aligned(4)));
 static psxv_line_t next_line;
 static volatile uint32_t v_scanline = 2;
+/* frank-sdk: lines begun, in step with v_scanline (mod the total) */
+static volatile uint32_t line_count = 2;
 
 /* frank-diablo: the line being prepared, as an active-picture line: 0..h-1
  * active, h.. the vertical blank (for drawing in bands behind the beam) */
-uint32_t psxv_beam_line(void) {
+uint32_t psxv_beam_line(void)
+{
     uint32_t v = v_scanline;
     return (v + MODE_V_TOTAL_LINES - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES)) % MODE_V_TOTAL_LINES;
 }
+uint32_t __not_in_flash_func(psxv_lines)(void) { return line_count + MODE_V_ACTIVE_LINES; }
+
 static bool vactive_cmdlist_posted = false;
 static bool dma_pong = false;
 
@@ -244,7 +265,10 @@ static inline void __scratch_x("") set_dma_size(dma_channel_hw_t *ch, uint32_t s
     hw_write_masked(&ch->al1_ctrl, size << DMA_CH0_CTRL_TRIG_DATA_SIZE_LSB, DMA_CH0_CTRL_TRIG_DATA_SIZE_BITS);
 }
 
-static void __scratch_x("") hstx_resync(void)
+/* In SRAM, not SCRATCH_X: a rare path (a resync asked for, a mode change), and
+ * SCRATCH_X is 4 KB shared with the firmware's own tables (frank-diablo keeps
+ * 2.3 KB there: the driver's IRQ code must stay under 1.8 KB). */
+static void __not_in_flash_func(hstx_resync)(void)
 {
     // 1. Abort DMA chains. PING and PONG chain to each other: their EN bits
     // off first (RP2350-E5: an abort of a channel another one chains into can
@@ -273,8 +297,11 @@ static void __scratch_x("") hstx_resync(void)
         hstx_ctrl_hw->csr = csr;
     }
 
-    // 3. Reset state to start of frame (two blank lines are queued below)
+    // 3. Reset state to start of frame (two blank lines are queued below);
+    // the line count jumps to the next frame's line 2, so that a multiple of
+    // the total stays the first active line
     v_scanline = 2;
+    line_count += MODE_V_TOTAL_LINES - line_count % MODE_V_TOTAL_LINES + 2;
     vactive_cmdlist_posted = false;
     dma_pong = false;
 
@@ -387,17 +414,17 @@ typedef struct {
 
 static inline void __scratch_x("") get_scanline_state(uint32_t v_scanline, scanline_state_t *state)
 {
-    state->vsync_active = (v_scanline >= MODE_V_FRONT_PORCH && v_scanline < (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH));
-    state->front_porch = (v_scanline < MODE_V_FRONT_PORCH);
-    state->back_porch = (v_scanline >= MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH &&
-                         v_scanline < MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH + MODE_V_BACK_PORCH);
+    const uint32_t fp = MODE_V_FRONT_PORCH, sync_end = fp + MODE_V_SYNC_WIDTH, bp_end = sync_end + MODE_V_BACK_PORCH;
+    const uint32_t blank = (uint32_t)MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES;
+    state->vsync_active = (v_scanline >= fp && v_scanline < sync_end);
+    state->front_porch = (v_scanline < fp);
+    state->back_porch = (v_scanline >= sync_end && v_scanline < bp_end);
     state->active_video = (!state->vsync_active && !state->front_porch && !state->back_porch);
 
-    state->send_acr = (v_scanline >= (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH) &&
-                       v_scanline < (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES) && (v_scanline % 4 == 0));
+    state->send_acr = (v_scanline >= sync_end && v_scanline < blank && (v_scanline % 4 == 0));
 
     if (state->active_video) {
-        state->active_line = v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
+        state->active_line = v_scanline - blank;
     } else {
         state->active_line = 0;
     }
@@ -588,27 +615,22 @@ static void __scratch_x("") dma_irq_handler_body(void)
     } else {
         video_output_handle_blanking(ch, v_scanline, state.send_acr, dma_pong);
     }
-    if (!vactive_cmdlist_posted)
+    if (!vactive_cmdlist_posted) {
         v_scanline = (v_scanline + 1) % MODE_V_TOTAL_LINES;
+        line_count++;
+    }
 }
 
 // ============================================================================
 // Public Interface
 // ============================================================================
 
-// ACR N (HDMI spec Table 7-1/7-2 values); CTS = f_TMDS * N / (128 * fs)
+// ACR N and CTS: the recommended N, or the nearest that makes CTS whole
+// (frank_hdmi_acr: a fixed CTS rounded off plays the sink's FIFO dry)
 static void get_acr_params(uint32_t sample_rate, uint32_t *n, uint32_t *cts)
 {
-    switch (sample_rate) {
-        case 32000: *n = 4096; break;
-        case 44100: *n = 6272; break;
-        case 88200: *n = 12544; break;
-        case 176400: *n = 25088; break;
-        case 96000: *n = 12288; break;
-        case 192000: *n = 24576; break;
-        default: *n = 6144; sample_rate = 48000; break;   // 48 kHz
-    }
-    *cts = (uint32_t)((uint64_t)MODE_PIXEL_HZ * *n / (128u * sample_rate));
+    if (!frank_hdmi_acr(MODE_PIXEL_HZ, sample_rate, n, cts))
+        frank_hdmi_acr(MODE_PIXEL_HZ, 48000, n, cts);
 }
 
 static uint32_t audio_rate = 44100;
@@ -616,6 +638,7 @@ static uint32_t audio_rate = 44100;
 static void configure_audio_packets(uint32_t sample_rate)
 {
     audio_rate = sample_rate;
+    hstx_di_queue_set_rate_code(frank_iec_rate_code(sample_rate));
     hstx_di_queue_set_v_total(MODE_V_TOTAL_LINES);
     // samples per line from the line rate (the queue itself assumes 60 Hz)
     hstx_di_queue_set_samples_per_line_fp(
@@ -640,34 +663,35 @@ static void configure_audio_packets(uint32_t sample_rate)
     vblank_infoframe_vsync_off_len = build_line_with_di(vblank_infoframe_vsync_off, island.words, false, false);
 }
 
+static void build_avi(void);
+
 // everything that follows from the mode: command lists, packets, clk_hstx
 static void apply_mode(void)
 {
-    cur_mode = *md_sel;
+    cur_mode = sel_mode;
     mode_resync_us = (uint32_t)((uint64_t)MODE_H_TOTAL_PIXELS * MODE_V_TOTAL_LINES * 800000u / MODE_PIXEL_HZ);
+    build_sync_symbols();
     build_cmdlists();
 
     // the data islands carry the syncs too: encoded again for the polarity
-    hstx_set_sync_positive(MODE_SYNC_POSITIVE);
+    hstx_set_sync_polarity(MODE_HSYNC_POSITIVE, MODE_VSYNC_POSITIVE);
     hstx_audio_source_t src = hstx_di_queue_get_audio_source();
     hstx_di_queue_init();
     hstx_di_queue_set_audio_source(src);
 
-    // clk_hstx straight from PLL_SYS (sys clock is a 126 MHz multiple)
+    // clk_hstx from PLL_SYS by a whole divider (1..4: the catalogue's rule),
+    // five of its cycles a pixel
     uint32_t sys_freq = clock_get_hz(clk_sys);
-    clock_configure(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, sys_freq,
-                    MODE_PIXEL_HZ * MODE_HSTX_CSR_CLKDIV);
+    uint32_t div = sys_freq / (MODE_PIXEL_HZ * MODE_HSTX_CSR_CLKDIV);
+    if (div < 1) div = 1;
+    if (div > 4) div = 4;
+    clock_configure_int_divider(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, sys_freq, div);
 
     configure_audio_packets(audio_rate);
 
-    hstx_packet_t packet;
-    hstx_data_island_t island;
-
-    // VIC=1 for standard 640x480, VIC=0 for the others (800x600 has none)
-    uint8_t vic = (MODE_V_ACTIVE_LINES == 480) ? 1 : 0;
-    hstx_packet_set_avi_infoframe(&packet, vic, 0);
-    hstx_encode_data_island(&island, &packet, false, true);
-    vblank_avi_infoframe_len = build_line_with_di(vblank_avi_infoframe, island.words, false, false);
+    // the row's CEA VIC (1 for VESA 640x480, 17 for 576p50 at 540; 0: none)
+    // and the picture aspect the firmware asked for
+    build_avi();
 
     vblank_di_null_len = build_line_with_di(vblank_di_null, hstx_get_null_data_island(false, true), false, false);
     vactive_di_null_len = build_line_with_di(vactive_di_null, hstx_get_null_data_island(false, true), false, true);
@@ -678,26 +702,28 @@ static void apply_mode(void)
     memcpy(vblank_di_pong, vblank_di_ping, sizeof(vblank_di_ping));
 }
 
+static unsigned sys_mhz(void) { return (clock_get_hz(clk_sys) + 500000u) / 1000000u; }
+
 void psxv_init(void)
 {
     // Claim DMA channels for HSTX (channels 0 and 1)
     dma_channel_claim(DMACH_PING);
     dma_channel_claim(DMACH_PONG);
 
-    // HDMI audio packets: 44.1 kHz (apply_mode also initialises the
-    // data-island scheduler, which the dispatcher pulls from every line)
+    // the default mode: 800x600@72 (frank-react's), where the clock allows,
+    // else 640x480@60; HDMI audio packets at 44.1 kHz (apply_mode also
+    // initialises the data-island scheduler, which the dispatcher pulls from
+    // every line)
+    if (!frank_video_timing(FRANK_MODE_800x600_72, FRANK_VB_HSTX, sys_mhz(), &sel_mode))
+        frank_video_timing(FRANK_MODE_640x480_60, FRANK_VB_HSTX, sys_mhz(), &sel_mode);
     apply_mode();
 }
 
-bool psxv_set_mode(int w, int h)
+bool psxv_set_timing(const frank_timing_t *t)
 {
-    const psxv_mode_t *m = NULL;
-    for (unsigned i = 0; i < count_of(modes); i++)
-        if (modes[i].h_active == w && modes[i].v_active == h)
-            m = &modes[i];
-    if (!m || m->h_active > MODE_MAX_H_ACTIVE)
+    if (!t || !frank_timing_check(t, FRANK_VB_HSTX, sys_mhz()) || t->h_active > MODE_MAX_H_ACTIVE)
         return false;
-    if (m == md_sel)
+    if (memcmp(t, &sel_mode, sizeof *t) == 0)
         return true;
     if (started) {
         // the IRQ (on the other core) stops the output at its next line
@@ -711,7 +737,7 @@ bool psxv_set_mode(int w, int h)
             return false;
         }
     }
-    md_sel = m;
+    sel_mode = *t;
     apply_mode();
     if (started) {
         last_vsync_us = 0;
@@ -720,8 +746,59 @@ bool psxv_set_mode(int w, int h)
     return true;
 }
 
+bool psxv_set_mode(int w, int h)
+{
+    frank_timing_t t;
+    int m = w == 640 && h == 480 ? FRANK_MODE_640x480_60 : w == 800 && h == 600 ? FRANK_MODE_800x600_72 : -1;
+    if (m < 0 || !frank_video_timing(m, FRANK_VB_HSTX, sys_mhz(), &t))
+        return false;
+    return psxv_set_timing(&t);
+}
+
+const frank_timing_t *psxv_timing(void) { return &sel_mode; }
 int __not_in_flash_func(psxv_out_w)(void) { return MODE_H_ACTIVE_PIXELS; }
 int __not_in_flash_func(psxv_out_h)(void) { return MODE_V_ACTIVE_LINES; }
+
+/* the TMDS expander takes each lane's bits from the 16-bit pixel: BGR555 (5
+ * bits a lane) or 0x0RGB (4 bits a lane, the nibbles straight into the lanes:
+ * pico-amiga's) */
+static void set_expander(void)
+{
+    if (pix_fmt == PSXV_FMT_RGB444)
+        hstx_ctrl_hw->expand_tmds = 3 << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB | 4 << HSTX_CTRL_EXPAND_TMDS_L2_ROT_LSB |
+                                    3 << HSTX_CTRL_EXPAND_TMDS_L1_NBITS_LSB | 0 << HSTX_CTRL_EXPAND_TMDS_L1_ROT_LSB |
+                                    3 << HSTX_CTRL_EXPAND_TMDS_L0_NBITS_LSB | 28 << HSTX_CTRL_EXPAND_TMDS_L0_ROT_LSB;
+    else
+        hstx_ctrl_hw->expand_tmds = 4 << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB | PSXV_ROT_R << HSTX_CTRL_EXPAND_TMDS_L2_ROT_LSB |
+                                    4 << HSTX_CTRL_EXPAND_TMDS_L1_NBITS_LSB | PSXV_ROT_G << HSTX_CTRL_EXPAND_TMDS_L1_ROT_LSB |
+                                    4 << HSTX_CTRL_EXPAND_TMDS_L0_NBITS_LSB | PSXV_ROT_B << HSTX_CTRL_EXPAND_TMDS_L0_ROT_LSB;
+}
+
+void psxv_set_pixel_format(int fmt)
+{
+    pix_fmt = fmt;
+    if (started) set_expander();   /* from the next line the DMA starts */
+}
+
+/* the AVI InfoFrame line (sent once a frame, at the top of the vertical blank) */
+static void build_avi(void)
+{
+    hstx_packet_t packet;
+    hstx_data_island_t island;
+    /* CEA pairs a 4:3 and a 16:9 code: 576p is 17 / 18 (the other rows with a
+     * VIC, 1440x576p 30 and 1440x480p 15, are 16:9 frames as they stand) */
+    uint8_t vic = md->vic;
+    if (vic == 17 && avi_aspect == 2) vic = 18;
+    hstx_packet_set_avi_infoframe_aspect(&packet, vic, 0, (uint8_t)avi_aspect);
+    hstx_encode_data_island(&island, &packet, false, true);
+    vblank_avi_infoframe_len = build_line_with_di(vblank_avi_infoframe, island.words, false, false);
+}
+
+void psxv_set_aspect(int aspect)
+{
+    avi_aspect = aspect;
+    if (started) build_avi();
+}
 
 void psxv_set_dvi_mode(bool enabled)
 {
@@ -748,9 +825,7 @@ void psxv_set_vsync_callback(psxv_vsync_cb_t cb)
 void psxv_start(void)
 {
     // HSTX Hardware Setup
-    hstx_ctrl_hw->expand_tmds = 4 << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB | PSXV_ROT_R << HSTX_CTRL_EXPAND_TMDS_L2_ROT_LSB |
-                                4 << HSTX_CTRL_EXPAND_TMDS_L1_NBITS_LSB | PSXV_ROT_G << HSTX_CTRL_EXPAND_TMDS_L1_ROT_LSB |
-                                4 << HSTX_CTRL_EXPAND_TMDS_L0_NBITS_LSB | PSXV_ROT_B << HSTX_CTRL_EXPAND_TMDS_L0_ROT_LSB;
+    set_expander();
 
     hstx_ctrl_hw->expand_shift =
         2 << HSTX_CTRL_EXPAND_SHIFT_ENC_N_SHIFTS_LSB | 16 << HSTX_CTRL_EXPAND_SHIFT_ENC_SHIFT_LSB |

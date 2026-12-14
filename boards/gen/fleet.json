@@ -764,9 +764,10 @@
    "video_base": 32,
    "psram_cs": 47,
    "led_plain": 25,
-   "pad_latch": 7,
+   "pad_latch": 5,
    "pad_clk": 4,
-   "pad_d1": 6,
+   "pad_d1": 7,
+   "pad_d2": 8,
    "i2c_sda": 2,
    "i2c_scl": 3,
    "pio_usb_dp": 28
@@ -790,7 +791,8 @@
   "psram_bytes": 0,
   "manual_note": "Waveshare RP2350-PiZero. HDMI is driven from the PIO on GP32-39, not HSTX, and shows the text page rather than the desktop - 320x240 is what that driver scans. The PCM5122 audio hat, if fitted, sits on I2S GP18/19 with I2C on GP2/GP3.",
   "inline_notes": [
-   "2026-11-26 (frank-sdk, the user's decision): the accessory wiring is\nfrank-dos's (BOARD_Z2) and frank-quake2's, not murmnes' / SpeccyP's\nWS_ZERO2 any more. PS/2 keyboard on GP2/GP3 and mouse on GP0/GP1 (the\nmouse shares the UART, as on M2), the NES pad clock 4 / latch 7 / data\n6 (a second pad not wired), PWM right GP10 / left GP11 through the\naudio mux on the I2S pins. With the keyboard on GP2/GP3 the PCM5122\nhat's I2C (also GP2/GP3) cannot be used with a PS/2 keyboard: one or\nthe other. Added the board's own \"PIO-USB\" USB-C socket: D+ GP28,\nD- GP29 (CAP_PIO_USB); its pull-up is the GP28 HIGH in the signature.",
+   "2026-11-26 (frank-sdk, the user's decision): the accessory wiring is\nfrank-dos's (BOARD_Z2) and frank-quake2's, not murmnes' / SpeccyP's\nWS_ZERO2 any more. PS/2 keyboard on GP2/GP3 and mouse on GP0/GP1 (the\nmouse shares the UART, as on M2), PWM right GP10 / left GP11 through the\naudio mux on the I2S pins. With the keyboard on GP2/GP3 the PCM5122\nhat's I2C (also GP2/GP3) cannot be used with a PS/2 keyboard: one or\nthe other. Added the board's own \"PIO-USB\" USB-C socket: D+ GP28,\nD- GP29 (CAP_PIO_USB); its pull-up is the GP28 HIGH in the signature.",
+   "2026-12-14 (the user's decision): the NES pads follow the pico-speccy /\npico-amiga ZERO2 schematic, not frank-dos: clock GP4, latch GP5, data\nGP7, second pad's data GP8. The earlier clock 4 / latch 7 / data 6 is\ngone.",
    "Waveshare RP2350-PiZero, \"Z0pa\" here. Not a FRANK board: a Pi\nZero form factor carrier that the fleet's firmware targets as\nanother platform, so the rig should be able to check one.\n\nVideo is the thing to know about. Its HDMI connector is on\nGP32-39, and HSTX on the RP2350 is fixed to GP12-19, so the HSTX\nbackends cannot drive it at all. It is served by the PIO HDMI\ndriver instead, vendored from murmnes, which already drives this\nboard - see ui/ui_video_pio_hdmi.c. The two HDMI backends tell\neach other apart by video_base and refuse what they cannot serve.\n\nThat path scans a 320x240 indexed framebuffer, so this board gets\nthe text page rather than the desktop, exactly as composite does.\n\nPins from murmnes' board_z0.h, which is where this board is\nalready supported.",
    "SD is on SPI1: pins above GP29 have no SPI0 mapping.",
    "The onboard I2S pair, not the PCM5122 hat's.",

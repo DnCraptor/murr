@@ -9,7 +9,7 @@ sources:
   - pico-speccy cmake/board-pins.cmake PICO_PC
   - frank-dos src/board_config.h BOARD_PC
 flash: {bytes: 4M}
-psram: {cs: 8, bytes: 8M}   # none on a stock Pico 2: frank_psram_init() finds 0 and the firmware runs from SRAM
+psram: {cs: [47, 8, 0], bytes: 8M}   # in probe order: a Pico Plus 2 (RP2350B) in the socket has its own on 47; the board's pads are 8 and 0 (pico-speccy), a chip on 0 keeps the console UART / PS/2 pin; a stock Pico 2 finds none and the firmware runs from SRAM
 clocks:
   cpu_mhz: 504
   vreg: 1.65
@@ -20,7 +20,9 @@ console:
   uart: {inst: 0, tx: 0, rx: 1}   # DBG1 header, shared with the PS/2 keyboard
 usb: {native: host}
 video:
-  # Olimex PICO-PC: D2 precedes D1 (pico-gameboy's PICO_PC serializer).
+  # the connector wires the red and green pairs the other way round, D2 before D1
+  # (pico-speccy's HDMI_PINMAP_SWAP_RG, pico-gameboy's PICO_PC serializer,
+  # pico-amiga's lane_bit; the owner confirmed it 2026-12-11)
   hdmi: {backend: hstx, base: 12, clk: 12, data: 14, rgb_not_bgr: true, invert_pairs: true,
          pairs: [CK-, D0-, D2-, D1-]}
   vga: {base: 12}

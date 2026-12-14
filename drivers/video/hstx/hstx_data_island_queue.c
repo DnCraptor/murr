@@ -93,6 +93,13 @@ static volatile bool audio_island_used;
  * the B flag (a new 192-sample block: every 48 packets): [1] has it */
 static uint32_t audio_tmpl[2][HSTX_DATA_ISLAND_WORDS];
 static uint32_t audio_packets; /* mod 48 */
+/* IEC 60958-3 channel status bits 24-27, the rate (psx_video sets it) */
+static volatile uint32_t audio_rate_code;
+
+void hstx_di_queue_set_rate_code(uint32_t code)
+{
+    audio_rate_code = code & 0xf;
+}
 
 hstx_audio_source_t hstx_di_queue_get_audio_source(void)
 {
@@ -125,12 +132,17 @@ static inline uint32_t parity8(uint32_t v)
     return (0x6996u >> (v & 0xf)) & 1;
 }
 
-/* frank-castle: the source hands over the packet's 4 frames (44.1 kHz, no
- * interpolation as frank-quake2's 11025 Hz source needed) */
+/* frank-castle: the source hands over the packet's 4 frames (at the rate,
+ * no interpolation as frank-quake2's 11025 Hz source needed). The C bits
+ * carry the IEC 60958 channel status, one bit a frame of the 192-frame block
+ * (the same in both channels): 2 (no copyright asserted), 24-27 (the rate),
+ * 33 (16-bit words), the LUT's set; packet p holds frames 4p..4p+3. */
 static void __no_inline_not_in_flash_func(make_audio_packet)(void)
 {
     uint32_t frames[4];
     audio_source(frames);
+    const uint32_t p = audio_packets;
+    const uint32_t cs = p == 0 ? 1u << 2 : p == 6 ? audio_rate_code : p == 8 ? 1u << 1 : 0;
 
     uint8_t sp[4][8];
     for (int k = 0; k < 4; k++) {
@@ -142,7 +154,7 @@ static void __no_inline_not_in_flash_func(make_audio_packet)(void)
         d[3] = 0;
         d[4] = (uint8_t)(f >> 16);
         d[5] = (uint8_t)(f >> 24);
-        d[6] = (uint8_t)(parity8(d[1] ^ d[2]) << 3 | parity8(d[4] ^ d[5]) << 7);
+        d[6] = (uint8_t)((parity8(d[1] ^ d[2]) << 3 | parity8(d[4] ^ d[5]) << 7) ^ (cs >> k & 1 ? 0xCCu : 0u));
         uint8_t v = hstx_bch_table[0];
         for (int i = 1; i < 7; i++) v = hstx_bch_table[d[i] ^ v];
         d[7] = v;

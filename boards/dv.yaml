@@ -1,0 +1,44 @@
+# DVp2: the Pimoroni Pico DV Demo Base with a Pimoroni Pico Plus 2 (RP2350B, 16 MB
+# flash, 8 MB PSRAM on GPIO47), pico-amiga's bench board. HDMI on GPIO6-13 is out
+# of HSTX's reach: PIO HDMI, with sound or as DVI. The SD card is on pins no SPI
+# block has: PIO SPI. The base's own DAC (PCM5100A) is on GP26-28.
+# A plain Pico 2 (RP2350A, 4 MB, no PSRAM) fits the base too: its PSRAM probe then
+# finds nothing and the heap is SRAM only.
+id: DV
+name: Pimoroni Pico DV Demo Base, Pico Plus 2 (DVp2)
+covers: [Pimoroni Pico DV Demo Base]
+mcu: rp2350b
+role: single
+sources:
+  - pico-amiga cmake/boards.cmake PICO_DV (run on the bench, 2026-10..12), src/pico/tmds_pio.h (lane order checked against pico-speccy's hdmi_pins_pio)
+  - pico-speccy cmake/board-pins.cmake PICO_DV, src/drivers/hdmi/hdmi.h (lane order)
+flash: {bytes: 16M, part: W25Q128JV}
+psram: {cs: [47, 0], bytes: 8M, part: APS6404L}   # 0: the base's PSRAM pad (pico-speccy)
+clocks:                 # PSRAM and flash untuned here (pico-amiga runs 252 / 378 / 504): the safe maxima
+  cpu_mhz: 504
+  vreg: 1.65
+  psram_mhz: 133
+  flash_mhz: 66
+console:
+  default: usb
+  uart: {inst: 1, tx: 20, rx: 21}   # pico-amiga's / pico-speccy's TX-only debug UART on GP20 (UART1)
+usb: {native: host}
+video:
+  hdmi: {backend: pio, base: 6, clk: 6, data: 8, rgb_not_bgr: true, invert_pairs: true}
+  vga: {base: 6, probe: strict}   # the same pins through pico-amiga's VGA adapter; a strict probe (pico-amiga PICO_DV)
+sd: {mode: spi, spi: 1, clk: 5, cmd: 18, dat0: 19, dat3: 22}   # not an SPI block's pins: PIO SPI
+audio:
+  i2s: {data: 26, bclk: 27, lrck: 28, dac: PCM5100A}
+  pwm: {right: 26, left: 27}
+ps2: {kbd_clk: 14, kbd_dat: 15}
+# no NES pad: pico-speccy's PICO_DV clock / latch (GPIO8/9) sit inside the HDMI
+# data pins, and pico-amiga builds the board without it
+led: {plain: 25}
+pio:
+  ps2: 0
+  sd: 0
+  video: 1
+  i2s: 2
+shared:
+  - [audio.i2s, audio.pwm]
+  - [video.hdmi, video.vga]

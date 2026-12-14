@@ -55,10 +55,16 @@ void hdmi_pio_show_palette(void);
 int hdmi_pio_palette_pending(void);
 
 /* HDMI audio: the source returns the next stereo frame (left | right << 16)
- * at 11025 Hz; each audio packet carries 4 samples interpolated up to it
- * (44.1 kHz). Called from the IRQ: it and what it reads must be in SRAM. */
+ * at a quarter of the rate (11025 Hz at 44.1 kHz); each audio packet carries
+ * 4 samples interpolated up to it. Called from the IRQ: it and what it reads
+ * must be in SRAM. */
 typedef uint32_t (*hdmi_pio_audio_source_t)(void);
 void hdmi_pio_set_audio_source(hdmi_pio_audio_source_t source);
+/* 32000, 44100 (the default) or 48000: the ACR, the audio InfoFrame, the
+ * channel status and the packets a line, from the next blanking on; false
+ * for another rate */
+#include <stdbool.h>
+bool hdmi_pio_set_audio_rate(uint32_t hz);
 
 /* frank-sdk: DVI (true) or HDMI with data islands (false, the default) */
 #include <stdbool.h>

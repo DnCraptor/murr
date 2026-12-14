@@ -32,20 +32,25 @@
 #include "hardware/irq.h"
 
 /*==========================================================================
- * Constants -- keep audio away from DispHSTX (DMA 14/15, DMA_IRQ_1)
+ * Constants -- the audio IRQ is DMA_IRQ_1 (the video's is DMA_IRQ_0, and
+ * DispHSTX's DMA_IRQ_2); the two channels are whichever are free
+ * (dma_claim_unused_channel: they were 10 and 11 by number, which a firmware
+ * with channels of its own had to know to keep clear of)
  *==========================================================================*/
 
 #define AUDIO_DMA_IRQ     DMA_IRQ_1
-
-#define AUDIO_DMA_CH_A    10
-#define AUDIO_DMA_CH_B    11
 
 #define DMA_BUFFER_COUNT  2
 
 /* Maximum DMA transfer size in 32-bit words (stereo frames). frank-castle
  * transfers 441 (10 ms at 44.1 kHz, src/psyz_rp2350/audio.c); was 1536 for
  * Heretic's OPL rate, 8 KB of SRAM this port needs elsewhere. */
-#define DMA_BUFFER_MAX_SAMPLES 256 /* frank-quake2: 256-frame transfers */
+/* frank-quake2: 256-frame transfers. FRANK_AUDIO_DMA_FRAMES (64..512, a power
+ * of two) sets it: half the SRAM and the latency at 128 (pico-amiga) */
+#ifndef FRANK_AUDIO_DMA_FRAMES
+#define FRANK_AUDIO_DMA_FRAMES 256
+#endif
+#define DMA_BUFFER_MAX_SAMPLES FRANK_AUDIO_DMA_FRAMES
 
 /* Each buffer aligned to its size, and each channel's reads wrapped at it
  * (channel_config_set_ring below): the IRQ puts a channel back at its
@@ -56,7 +61,17 @@
  * FRANK_I2S_BUFFER_SECTION puts them in a section of the firmware's (the
  * alignment's padding is SRAM it may not have). */
 #define DMA_BUFFER_BYTES (DMA_BUFFER_MAX_SAMPLES * 4)
+#if FRANK_AUDIO_DMA_FRAMES == 64
+#define DMA_BUFFER_RING_BITS 8
+#elif FRANK_AUDIO_DMA_FRAMES == 128
+#define DMA_BUFFER_RING_BITS 9
+#elif FRANK_AUDIO_DMA_FRAMES == 256
 #define DMA_BUFFER_RING_BITS 10
+#elif FRANK_AUDIO_DMA_FRAMES == 512
+#define DMA_BUFFER_RING_BITS 11
+#else
+#error "frank-sdk: FRANK_AUDIO_DMA_FRAMES is 64, 128, 256 or 512"
+#endif
 _Static_assert((1u << DMA_BUFFER_RING_BITS) == DMA_BUFFER_BYTES, "frank-sdk: the DMA ring is one buffer");
 #ifdef FRANK_I2S_BUFFER_SECTION
 #define DMA_BUFFER_PLACE __attribute__((section(FRANK_I2S_BUFFER_SECTION)))
@@ -93,9 +108,6 @@ void i2s_init(i2s_config_t *config) {
     audio_pio = config->pio;
     dma_transfer_count = config->dma_trans_count;
 
-    /* Clear audio DMA IRQ flags */
-    dma_hw->ints1 = (1u << AUDIO_DMA_CH_A) | (1u << AUDIO_DMA_CH_B);
-
     /* Configure GPIO pins for the selected PIO */
 #if PICO_RP2040
     uint pio_func = (audio_pio == pio0) ? GPIO_FUNC_PIO0 : GPIO_FUNC_PIO1;
@@ -109,6 +121,14 @@ void i2s_init(i2s_config_t *config) {
     gpio_set_drive_strength(config->data_pin, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_drive_strength(config->clock_pin_base, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_drive_strength(config->clock_pin_base + 1, GPIO_DRIVE_STRENGTH_12MA);
+
+#if !PICO_RP2040
+    /* pins above GPIO 31 (the RP2350B's 40-42 on a WS module): the PIO's
+     * window moves to 16, which its other programs must share */
+    if ((config->data_pin >= 32 || config->clock_pin_base + 1 >= 32) && pio_get_gpio_base(audio_pio) != 16 &&
+        pio_set_gpio_base(audio_pio, 16) != PICO_OK)
+        printf("I2S: pins above 31, and the PIO's window cannot move to 16\n");
+#endif
 
     /* Claim a state machine on PIO1 */
     audio_sm = pio_claim_unused_sm(audio_pio, true);
@@ -155,20 +175,20 @@ void i2s_init(i2s_config_t *config) {
     memset(dma_buffers, 0, sizeof(dma_buffers));
     config->dma_buf = (uint16_t *)(void *)dma_buffers[0];
 
-    /* Claim fixed DMA channels (abort first in case of leftover state) */
-    dma_channel_abort(AUDIO_DMA_CH_A);
-    dma_channel_abort(AUDIO_DMA_CH_B);
-    while (dma_channel_is_busy(AUDIO_DMA_CH_A) ||
-           dma_channel_is_busy(AUDIO_DMA_CH_B)) {
+    /* Two free DMA channels (a second init without a deinit keeps its own,
+     * stopped first in case of leftover state) */
+    if (dma_channel_a < 0) dma_channel_a = dma_claim_unused_channel(true);
+    if (dma_channel_b < 0) dma_channel_b = dma_claim_unused_channel(true);
+    dma_channel_abort(dma_channel_a);
+    dma_channel_abort(dma_channel_b);
+    while (dma_channel_is_busy(dma_channel_a) ||
+           dma_channel_is_busy(dma_channel_b)) {
         tight_loop_contents();
     }
-    dma_channel_unclaim(AUDIO_DMA_CH_A);
-    dma_channel_unclaim(AUDIO_DMA_CH_B);
-    dma_channel_claim(AUDIO_DMA_CH_A);
-    dma_channel_claim(AUDIO_DMA_CH_B);
-    dma_channel_a = AUDIO_DMA_CH_A;
-    dma_channel_b = AUDIO_DMA_CH_B;
     config->dma_channel = (uint8_t)dma_channel_a;
+
+    /* Clear audio DMA IRQ flags */
+    dma_hw->ints1 = (1u << dma_channel_a) | (1u << dma_channel_b);
 
     /* Configure DMA channels in ping-pong chain */
     dma_channel_config cfg_a = dma_channel_get_default_config(dma_channel_a);
@@ -408,7 +428,8 @@ void i2s_decrease_volume(i2s_config_t *config) {
 /*==========================================================================
  * DMA IRQ handler -- re-arms the completed channel for ping-pong
  *==========================================================================*/
-static void audio_dma_irq_handler(void) {
+/* in RAM: it runs every block (2 ms at 64 frames and 31.3 kHz), beside a busy XIP cache */
+static void __not_in_flash_func(audio_dma_irq_handler)(void) {
     uint32_t ints = dma_hw->ints1;
     uint32_t mask = 0;
     if (dma_channel_a >= 0) mask |= (1u << dma_channel_a);

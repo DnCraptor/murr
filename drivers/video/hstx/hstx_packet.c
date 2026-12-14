@@ -183,13 +183,18 @@ void hstx_packet_set_audio_infoframe(hstx_packet_t *packet, uint32_t sample_rate
 
 void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition)
 {
+    hstx_packet_set_avi_infoframe_aspect(packet, vic, pixel_repetition, 0);
+}
+
+void hstx_packet_set_avi_infoframe_aspect(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition, uint8_t aspect)
+{
     hstx_packet_init(packet);
     packet->header[0] = 0x82;
     packet->header[1] = 0x02;
     packet->header[2] = 0x0D;
 
     packet->subpacket[0][1] = 0x00;
-    packet->subpacket[0][2] = 0x08;
+    packet->subpacket[0][2] = (uint8_t)(0x08 | (aspect & 3) << 4);   /* R = 1000 same as picture; M = 0 / 01 4:3 / 10 16:9 */
     packet->subpacket[0][3] = 0x00;
     packet->subpacket[0][4] = vic;
     packet->subpacket[0][5] = pixel_repetition & 0x0F;
@@ -292,14 +297,13 @@ static void encode_subpackets_to_lanes(const hstx_packet_t *packet, uint16_t *la
     }
 }
 
-bool hstx_sync_positive;
+bool hstx_sync_positive, hstx_vsync_positive;
 
 void hstx_encode_data_island(hstx_data_island_t *out, const hstx_packet_t *packet, bool vsync_active, bool hsync_active)
 {
     // vsync_active/hsync_active indicate pulse region, not signal level:
     // with negative sync (640x480) the pulse is 0, with positive sync (800x600) 1
-    bool pos = hstx_sync_positive;
-    int hv = (vsync_active == pos ? 2 : 0) | (hsync_active == pos ? 1 : 0);
+    int hv = (vsync_active == hstx_vsync_positive ? 2 : 0) | (hsync_active == hstx_sync_positive ? 1 : 0);
     uint16_t lane0[32];
     uint16_t lane1[32];
     uint16_t lane2[32];
@@ -324,7 +328,13 @@ static bool null_islands_initialized = false;
 
 void hstx_set_sync_positive(bool positive)
 {
-    hstx_sync_positive = positive;
+    hstx_set_sync_polarity(positive, positive);
+}
+
+void hstx_set_sync_polarity(bool hsync_positive, bool vsync_positive)
+{
+    hstx_sync_positive = hsync_positive;
+    hstx_vsync_positive = vsync_positive;
     null_islands_initialized = false;
 }
 

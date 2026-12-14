@@ -68,11 +68,14 @@ def pin_claims(b):
         u = b.get(sec, {}).get("uart")
         if u:
             add("console.uart", u["tx"], u["rx"])
-    ps = b.get("psram", {})
-    if "cs" in ps:
-        add("psram", ps["cs"])
+    p = psram_cs_first(b.get("psram", {}), b["mcu"])
+    if p is not None:
+        add("psram", p)   # the board's own pin; the rest of the list is probed, not wired here
     for kind, v in b.get("video", {}).items():
-        add(f"video.{kind}", *range(v["base"], v["base"] + 8))
+        if "base" in v:   # eight pins from base: HDMI, the VGA ladder, composite
+            add(f"video.{kind}", *range(v["base"], v["base"] + 8))
+        else:             # a panel's own pins (video.tft: cs, rst, led, dc, data, clk)
+            add(f"video.{kind}", *[p for k, p in v.items() if isinstance(p, int) and k not in NOT_PINS])
     for key in ("sd", "sd_spi_fallback"):
         sd = b.get(key)
         if not sd:
@@ -138,12 +141,24 @@ def check(b, claims):
                 if other != f and not shared_ok(b.get("shared", []), f, other):
                     errs.append(f"GPIO{p} claimed by {other} and {f} (add a `shared` group if intended)")
             owner.setdefault(p, []).append(f)
-    # the PSRAM's RP2350A pin is checked against the A package's own map
+    # psram.cs: one pin, or the pins to probe in order (XIP_CS1n is on GPIO 0, 8,
+    # 19 and 47 only; 47 is skipped at run time on an RP2350A, so the package's own
+    # pin comes first). A pin goes on the list only if nothing on the board drives
+    # it at power-up; only the first is a pin claim (GPIO0 is the console UART /
+    # PS/2 pair where it is listed: a chip found there keeps it).
     ps = b.get("psram", {})
-    if "cs_rp2350a" in ps and not 0 <= ps["cs_rp2350a"] < 30:
-        errs.append(f"psram.cs_rp2350a: GPIO{ps['cs_rp2350a']} does not exist on the RP2350A")
-    if "cs_rp2350b" in ps and not 0 <= ps["cs_rp2350b"] < 48:
-        errs.append(f"psram.cs_rp2350b: GPIO{ps['cs_rp2350b']} does not exist on the RP2350B")
+    cs = psram_cs_list(ps)
+    if "cs" in ps and not cs:
+        errs.append("psram.cs: a pin, or the pins to probe in order")
+    if any(not isinstance(p, int) or p not in XIP_CS1_PINS for p in cs):
+        errs.append("psram.cs: XIP_CS1n is on GPIO 0, 8, 19 and 47 only")
+    elif len(set(cs)) != len(cs):
+        errs.append("psram.cs: a pin twice")
+    elif cs and psram_cs_first(ps, b["mcu"]) is None:
+        errs.append(f"psram.cs: none of GPIO{cs} exists on the {b['mcu'].upper()}")
+    for k in ("cs_rp2350a", "cs_rp2350b", "cs_probe"):
+        if k in ps:
+            errs.append(f"psram.{k}: gone; list the pins in psram.cs in probe order (a pin the package lacks is skipped)")
     # PIO: every pin of an instance inside one 32-pin window
     bases = {}
     by_pio = {}
@@ -176,6 +191,25 @@ def check(b, claims):
 
 def macro(path):
     return "FRANK_" + "_".join(path).upper().replace("-", "_").replace(" ", "_")
+
+
+XIP_CS1_PINS = (0, 8, 19, 47)
+
+
+def psram_cs_list(ps):
+    """psram.cs as the ordered list it is: one pin, or the pins to probe in order"""
+    cs = ps.get("cs")
+    if cs is None:
+        return []
+    return list(cs) if isinstance(cs, list) else [cs]
+
+
+def psram_cs_first(ps, mcu):
+    """the first of the list that exists on this package: the board's own pin"""
+    for p in psram_cs_list(ps):
+        if mcu == "rp2350b" or (isinstance(p, int) and p < 30):
+            return p
+    return None
 
 
 def flatten(prefix, v, out):
@@ -320,21 +354,34 @@ def header(b, bases):
             out.append((f"FRANK_VIDEO_HDMI_PAIR{i}_LANE", "3" if x[:2] == "CK" else x[1]))
             out.append((f"FRANK_VIDEO_HDMI_PAIR{i}_PFIRST", "1" if x[2] == "+" else "0"))
     ps = b.get("psram", {})
-    out = [(m, v) for m, v in out if not m.startswith("FRANK_PSRAM_BYTES")]
+    out = [(m, v) for m, v in out if not m.startswith("FRANK_PSRAM_BYTES") and m != "FRANK_PSRAM_CS"]
     if ps:
         out.append(("FRANK_PSRAM_BYTES", f"({size_bytes(ps.get('bytes', '8M')) // (1 << 20)} * 1024 * 1024)"))
+    cs = psram_cs_list(ps)
+    if cs:
+        # the board's own pin (the first that exists on its package), and the whole
+        # list for frank_psram_cs() / frank_psram_probe(): the other package's pin,
+        # the carrier's PSRAM pads, in probe order
+        out.append(("FRANK_PSRAM_CS", str(psram_cs_first(ps, b["mcu"]))))
+        out.append(("FRANK_PSRAM_CS_LIST", ", ".join(str(p) for p in cs)))
     for m, v in out:
         L.append(f"#define {m} {v}")
-    L += ["", "// PIO instance per driver, and the GPIO base each instance needs"]
+    # guarded: a firmware may move a driver to another PIO (pico-speccy: HDMI to
+    # pio2 on M1, where its PIO SPI PSRAM fills pio0; PIO-USB takes a whole PIO on
+    # Z0). A moved driver's pins above GPIO31 need that instance's GPIO base too.
+    L += ["", "// PIO instance per driver, and the GPIO base each instance needs",
+          "// (-DFRANK_PIO_<driver>=n and -DFRANK_PIO<n>_GPIO_BASE=16 override them)"]
     for func, inst in b.get("pio", {}).items():
-        L.append(f"#define {macro(['pio', func])} {inst}")
+        dflt(macro(['pio', func]), inst)
     for inst, base in sorted(bases.items()):
-        L.append(f"#define FRANK_PIO{inst}_GPIO_BASE {base}")
+        dflt(f"FRANK_PIO{inst}_GPIO_BASE", base)
     L += ["", f"#endif // {g}", ""]
     return "\n".join(L)
 
 
 def doc(b, owner, bases):
+    ps = b.get("psram", {})
+    cs = psram_cs_list(ps)
     L = [f"# {b['name']} — target `{b['id']}`", "",
          f"Generated from [`boards/{b['id'].lower()}.yaml`](../../boards/{b['id'].lower()}.yaml) by `tools/gen_boards.py`. Do not edit.", "",
          f"- **MCU:** {b['mcu'].upper()}, role {b['role']}" + (f", pair `{b['pair']}`" if b.get("pair") else ""),
@@ -342,8 +389,8 @@ def doc(b, owner, bases):
          ] + ([f"- **Status:** {b['status']}" + (f": {b['status_note']}" if b.get("status_note") else "")
                + " (cmake refuses it unless -DFRANK_ALLOW_UNSTABLE=ON)"] if b.get("status") else []) + [
          f"- **Flash:** {b.get('flash', {}).get('bytes', '?')} {b.get('flash', {}).get('part', '')}".rstrip(),
-         f"- **PSRAM:** {b.get('psram', {}).get('bytes', '?')} on CS GPIO{b.get('psram', {}).get('cs', '?')}"
-         + (f" (GPIO{b['psram']['cs_rp2350a']} with an RP2350A)" if "cs_rp2350a" in b.get("psram", {}) else ""),
+         f"- **PSRAM:** {ps.get('bytes', '?')} on CS GPIO{psram_cs_first(ps, b['mcu']) if cs else '?'}"
+         + (f"; probed in the order GPIO{' / '.join(str(p) for p in cs)} (a pin the package lacks is skipped)" if len(cs) > 1 else ""),
          ]
     c = b["clocks"]
     if b["mcu"] == "rp2040":

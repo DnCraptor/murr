@@ -37,22 +37,28 @@ static uint8_t psram_id[2];
 static unsigned freq_cap_mhz;
 static size_t detected;
 static int active_cs = -1;   /* the CS frank_psram_init_cs() set up */
+static int answered_cs = -1; /* a CS whose part answered the ID and failed the read-back */
+static uint8_t answered_id[2];
+
+#if !defined(FRANK_PSRAM_CS_LIST) && defined(FRANK_PSRAM_CS)
+#define FRANK_PSRAM_CS_LIST FRANK_PSRAM_CS   /* a hand-written board header: one pin */
+#endif
+
+static bool package_a(void) {
+    return *((io_ro_32 *)(SYSINFO_BASE + SYSINFO_PACKAGE_SEL_OFFSET)) & 1u;
+}
 
 unsigned frank_psram_cs(void) {
     if (active_cs >= 0) return (unsigned)active_cs;
-    const bool rp2350a = *((io_ro_32 *)(SYSINFO_BASE + SYSINFO_PACKAGE_SEL_OFFSET)) & 1u;
-#ifdef FRANK_PSRAM_CS_RP2350A
-    if (rp2350a) return FRANK_PSRAM_CS_RP2350A;
+#ifdef FRANK_PSRAM_CS_LIST
+    /* the board file's pins in probe order: the first that exists on this
+     * package (47 is an RP2350B pin: an RP2350A in the same socket gets the next) */
+    static const uint8_t list[] = { FRANK_PSRAM_CS_LIST };
+    const bool a = package_a();
+    for (unsigned i = 0; i < sizeof list; i++)
+        if (!(a && list[i] > 29u)) return list[i];
 #endif
-#ifdef FRANK_PSRAM_CS_RP2350B
-    if (!rp2350a) return FRANK_PSRAM_CS_RP2350B;   /* an RP2350B module in an RP2350A socket board */
-#endif
-    (void)rp2350a;
-#ifdef FRANK_PSRAM_CS
-    return FRANK_PSRAM_CS;
-#else
     return 0xFFu;   /* a run-time board: no PSRAM until frank_psram_init_cs() */
-#endif
 }
 
 /* One direct-mode transfer with CS1 held for its whole length. In quad mode
@@ -203,7 +209,31 @@ extern uint8_t __psram_data_start__[], __psram_data_end__[], __psram_data_load__
 extern uint8_t __psram_bss_start__[], __psram_bss_end__[];
 
 size_t frank_psram_init(void) {
-    return frank_psram_init_cs(frank_psram_cs(), FRANK_PSRAM_MHZ);
+    return frank_psram_probe(FRANK_PSRAM_MHZ);
+}
+
+size_t frank_psram_probe(unsigned max_mhz) {
+    size_t n = 0;
+#ifdef FRANK_PSRAM_CS_LIST
+    /* the board file's pins in its order, those this package has: the package's
+     * own pin, the other package's (an RP2350B module with its chip on 47 in an
+     * M1 socket), the carrier's own PSRAM pads (M2 / PC: 8 and 0) */
+    static const uint8_t list[] = { FRANK_PSRAM_CS_LIST };
+    const bool a = package_a();
+    for (unsigned i = 0; !n && i < sizeof list; i++)
+        if (!(a && list[i] > 29u)) n = frank_psram_init_cs(list[i], max_mhz);
+#else
+    n = frank_psram_init_cs(frank_psram_cs(), max_mhz);
+#endif
+    return n;
+}
+
+int frank_psram_answered_cs(uint8_t *mfid, uint8_t *kgd) {
+    if (answered_cs >= 0) {
+        if (mfid) *mfid = answered_id[0];
+        if (kgd) *kgd = answered_id[1];
+    }
+    return answered_cs;
 }
 
 size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz) {
@@ -221,6 +251,18 @@ size_t frank_psram_init_cs(unsigned cs, unsigned max_mhz) {
         detected = detect_size();
     }
     if (detected < (1u << 20)) {
+        /* no chip there: the pin back to its reset function, so a probe of the
+         * next candidate does not leave a second CS1 output beside the winner.
+         * A part that answered the ID (APS6404: 0D 5D) and still failed the
+         * read-back at 33 MHz is a wiring or a compatibility fault, not an
+         * empty socket: kept for the firmware's diagnosis. */
+        if (psram_id[1] == 0x5D || psram_id[0] == 0x0D) {
+            answered_cs = (int)cs;
+            answered_id[0] = psram_id[0];
+            answered_id[1] = psram_id[1];
+        }
+        gpio_deinit(cs);
+        active_cs = -1;
         freq_cap_mhz = 0;
         return detected = 0;
     }

@@ -222,6 +222,185 @@
    }
   }
  },
+ "DV": {
+  "audio": {
+   "i2s": {
+    "bclk": 27,
+    "dac": "PCM5100A",
+    "data": 26,
+    "lrck": 28
+   },
+   "pwm": {
+    "left": 27,
+    "right": 26
+   }
+  },
+  "clocks": {
+   "cpu_mhz": 504,
+   "flash_mhz": 66,
+   "psram_mhz": 133,
+   "vreg": 1.65
+  },
+  "console": {
+   "default": "usb",
+   "uart": {
+    "inst": 1,
+    "rx": 21,
+    "tx": 20
+   }
+  },
+  "covers": [
+   "Pimoroni Pico DV Demo Base"
+  ],
+  "flash": {
+   "bytes": "16M",
+   "part": "W25Q128JV"
+  },
+  "gpio": {
+   "10": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "11": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "12": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "13": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "14": [
+    "ps2"
+   ],
+   "15": [
+    "ps2"
+   ],
+   "18": [
+    "sd"
+   ],
+   "19": [
+    "sd"
+   ],
+   "20": [
+    "console.uart"
+   ],
+   "21": [
+    "console.uart"
+   ],
+   "22": [
+    "sd"
+   ],
+   "25": [
+    "led"
+   ],
+   "26": [
+    "audio.i2s",
+    "audio.pwm"
+   ],
+   "27": [
+    "audio.i2s",
+    "audio.pwm"
+   ],
+   "28": [
+    "audio.i2s"
+   ],
+   "47": [
+    "psram"
+   ],
+   "5": [
+    "sd"
+   ],
+   "6": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "7": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "8": [
+    "video.hdmi",
+    "video.vga"
+   ],
+   "9": [
+    "video.hdmi",
+    "video.vga"
+   ]
+  },
+  "id": "DV",
+  "led": {
+   "plain": 25
+  },
+  "mcu": "rp2350b",
+  "name": "Pimoroni Pico DV Demo Base, Pico Plus 2 (DVp2)",
+  "pio": {
+   "i2s": 2,
+   "ps2": 0,
+   "sd": 0,
+   "video": 1
+  },
+  "pio_gpio_base": {
+   "0": 0,
+   "1": 0,
+   "2": 0
+  },
+  "ps2": {
+   "kbd_clk": 14,
+   "kbd_dat": 15
+  },
+  "psram": {
+   "bytes": "8M",
+   "cs": [
+    47,
+    0
+   ],
+   "part": "APS6404L"
+  },
+  "role": "single",
+  "sd": {
+   "clk": 5,
+   "cmd": 18,
+   "dat0": 19,
+   "dat3": 22,
+   "mode": "spi",
+   "spi": 1
+  },
+  "shared": [
+   [
+    "audio.i2s",
+    "audio.pwm"
+   ],
+   [
+    "video.hdmi",
+    "video.vga"
+   ]
+  ],
+  "sources": [
+   "pico-amiga cmake/boards.cmake PICO_DV (run on the bench, 2026-10..12), src/pico/tmds_pio.h (lane order checked against pico-speccy's hdmi_pins_pio)",
+   "pico-speccy cmake/board-pins.cmake PICO_DV, src/drivers/hdmi/hdmi.h (lane order)"
+  ],
+  "usb": {
+   "native": "host"
+  },
+  "video": {
+   "hdmi": {
+    "backend": "pio",
+    "base": 6,
+    "clk": 6,
+    "data": 8,
+    "invert_pairs": true,
+    "rgb_not_bgr": true
+   },
+   "vga": {
+    "base": 6,
+    "probe": "strict"
+   }
+  }
+ },
  "FN": {
   "clocks": {
    "cpu_mhz": 504,
@@ -657,7 +836,8 @@
    "10": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "11": [
     "video.hdmi",
@@ -667,12 +847,14 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "14": [
     "ps2",
@@ -718,7 +900,8 @@
    "6": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "7": [
     "video.hdmi",
@@ -728,12 +911,14 @@
    "8": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "9": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   },
   "id": "M1",
@@ -766,8 +951,10 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 19,
-   "cs_rp2350b": 47
+   "cs": [
+    47,
+    19
+   ]
   },
   "role": "single",
   "sd": {
@@ -790,7 +977,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    [
     "ps2",
@@ -816,6 +1004,14 @@
     "data": 8,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 13,
+    "cs": 6,
+    "data": 12,
+    "dc": 10,
+    "led": 9,
+    "rst": 8
    },
    "vga": {
     "base": 6
@@ -868,7 +1064,8 @@
    "10": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "11": [
     "video.hdmi",
@@ -878,12 +1075,14 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "14": [
     "nespad"
@@ -924,7 +1123,8 @@
    "6": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "7": [
     "video.hdmi",
@@ -934,12 +1134,14 @@
    "8": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "9": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   },
   "id": "M1P1",
@@ -988,7 +1190,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   ],
   "sources": [
@@ -1012,6 +1215,14 @@
     "data": 8,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 13,
+    "cs": 6,
+    "data": 12,
+    "dc": 10,
+    "led": 9,
+    "rst": 8
    },
    "vga": {
     "base": 6
@@ -1079,7 +1290,8 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
@@ -1089,17 +1301,20 @@
    "14": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "15": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "16": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "17": [
     "video.hdmi",
@@ -1109,12 +1324,14 @@
    "18": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "19": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "2": [
     "ps2"
@@ -1189,8 +1406,11 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 47,
-   "cs_rp2350a": 8,
+   "cs": [
+    47,
+    8,
+    0
+   ],
    "part": "APS6404L"
   },
   "role": "single",
@@ -1214,7 +1434,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   ],
   "sources": [
@@ -1236,6 +1457,14 @@
     "data": 14,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 19,
+    "cs": 12,
+    "data": 18,
+    "dc": 16,
+    "led": 15,
+    "rst": 14
    },
    "vga": {
     "base": 12
@@ -1296,7 +1525,8 @@
    "12": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "13": [
     "video.hdmi",
@@ -1306,17 +1536,20 @@
    "14": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "15": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "16": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "17": [
     "video.hdmi",
@@ -1326,12 +1559,14 @@
    "18": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "19": [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ],
    "2": [
     "ps2"
@@ -1420,7 +1655,8 @@
    [
     "video.hdmi",
     "video.vga",
-    "video.composite"
+    "video.composite",
+    "video.tft"
    ]
   ],
   "sources": [
@@ -1442,6 +1678,14 @@
     "data": 14,
     "invert_pairs": true,
     "rgb_not_bgr": true
+   },
+   "tft": {
+    "clk": 19,
+    "cs": 12,
+    "data": 18,
+    "dc": 16,
+    "led": 15,
+    "rst": 14
    },
    "vga": {
     "base": 12
@@ -2293,7 +2537,11 @@
   },
   "psram": {
    "bytes": "8M",
-   "cs": 8
+   "cs": [
+    47,
+    8,
+    0
+   ]
   },
   "role": "single",
   "sd": {
@@ -3122,28 +3370,36 @@
     "sd"
    ],
    "32": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "33": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "34": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "35": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "36": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "37": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "38": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "39": [
-    "video.hdmi"
+    "video.hdmi",
+    "video.vga"
    ],
    "4": [
     "nespad"
@@ -3157,10 +3413,13 @@
    "47": [
     "psram"
    ],
-   "6": [
+   "5": [
     "nespad"
    ],
    "7": [
+    "nespad"
+   ],
+   "8": [
     "nespad"
    ]
   },
@@ -3169,8 +3428,9 @@
   "name": "Waveshare RP2350-PiZero",
   "nespad": {
    "clk": 4,
-   "data": 6,
-   "latch": 7
+   "data": 7,
+   "data2": 8,
+   "latch": 5
   },
   "pio": {
    "i2s": 2,
@@ -3219,6 +3479,10 @@
    [
     "audio.i2s",
     "audio.pwm"
+   ],
+   [
+    "video.hdmi",
+    "video.vga"
    ]
   ],
   "sources": [
@@ -3238,6 +3502,10 @@
     "data": 32,
     "invert_pairs": false,
     "rgb_not_bgr": false
+   },
+   "vga": {
+    "base": 32,
+    "probe": "strict"
    }
   }
  },

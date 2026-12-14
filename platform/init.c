@@ -85,6 +85,13 @@ void frank_init(const char *name, const char *version) {
     usb_console_init();
 #endif
     stdio_init_all();
+#if defined(FRANK_HAS_PSRAM) && defined(PICO_DEFAULT_UART_TX_PIN)
+    /* a chip found on the console UART's own pin (FRANK_PSRAM_CS_PROBE: GPIO0 on
+     * M2 / PC) keeps it: the stdio UART just took it back, that console's
+     * output goes nowhere from here */
+    if (frank_psram_size() && frank_psram_cs() == PICO_DEFAULT_UART_TX_PIN)
+        gpio_set_function(PICO_DEFAULT_UART_TX_PIN, GPIO_FUNC_XIP_CS1);
+#endif
     setvbuf(stdout, NULL, _IONBF, 0);
 #if FRANK_CONSOLE_USB
     /* up to 3 s for the host to open the CDC port, so the boot log is seen */

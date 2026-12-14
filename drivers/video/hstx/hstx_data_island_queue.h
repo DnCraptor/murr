@@ -15,6 +15,8 @@ void hstx_di_queue_init(void);
  * Set the audio sample rate for packet timing.
  * @param sample_rate Audio sample rate in Hz (e.g. 44100, 48000)
  */
+/* IEC 60958-3 channel status bits 24-27 for the audio packets (0: 44.1 kHz) */
+void hstx_di_queue_set_rate_code(uint32_t code);
 void hstx_di_queue_set_sample_rate(uint32_t sample_rate);
 
 /**

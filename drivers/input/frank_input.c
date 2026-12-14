@@ -128,6 +128,18 @@ static void cmd_keys(const char *args);
 static void cmd_padlog(const char *args);
 #endif
 
+static int ps2_kbd_clk = -1;
+static bool nespad_on = true;
+void frank_input_set_ps2_kbd_pin(int clk) { ps2_kbd_clk = clk; }
+void frank_input_set_nespad(bool on) { nespad_on = on; }
+static int nes_clk = -1, nes_data, nes_latch, nes_pads;
+void frank_input_set_nespad_pins(int clk, int data, int latch, int pads) {
+    nes_clk = clk;
+    nes_data = data;
+    nes_latch = latch;
+    nes_pads = pads;
+}
+
 void frank_input_init(void) {
     frank_console_add("keys", cmd_keys, "keyboards, mice, pads: what is connected, the keys held now");
 #if FRANK_USB_HOST
@@ -137,7 +149,13 @@ void frank_input_init(void) {
     usbhid_init();
 #endif
 #ifdef FRANK_HAS_PS2
-    if (ps2_init(PIO_INSTANCE(FRANK_PIO_PS2), FRANK_PS2_KBD_CLK, FRANK_PS2_MOUSE_CLK)) {
+    const uint kclk = ps2_kbd_clk >= 0 ? (uint)ps2_kbd_clk : FRANK_PS2_KBD_CLK;
+#if FRANK_PS2_NO_MOUSE
+    const uint mclk = kclk;   /* keyboard only: ps2_init is told by the same pin */
+#else
+    const uint mclk = FRANK_PS2_MOUSE_CLK;
+#endif
+    if (ps2_init(PIO_INSTANCE(FRANK_PIO_PS2), kclk, mclk)) {
 #if !FRANK_PS2_NO_MOUSE
         ps2_mouse_init_device();
 #endif
@@ -146,7 +164,10 @@ void frank_input_init(void) {
     }
 #endif
 #ifdef FRANK_HAS_NESPAD
-    if (!nespad_begin(clock_get_hz(clk_sys) / 1000, FRANK_NESPAD_CLK, FRANK_NESPAD_DATA, FRANK_NESPAD_LATCH))
+    if (nespad_on && !(nes_clk >= 0 ? nespad_begin2(clock_get_hz(clk_sys) / 1000, (uint8_t)nes_clk, (uint8_t)nes_data,
+                                                    (uint8_t)nes_latch, (uint8_t)nes_pads)
+                                     : nespad_begin(clock_get_hz(clk_sys) / 1000, FRANK_NESPAD_CLK, FRANK_NESPAD_DATA,
+                                                    FRANK_NESPAD_LATCH)))
         printf("input: NES init failed\n");
 #endif
     printf("input:%s%s%s\n",
@@ -223,7 +244,7 @@ void frank_input_poll(void) {
      * none plugged in, and this runs every pass of a main loop): a read is
      * started, and taken on a later pass once the PIO has it; one every 4 ms
      * at most, a read lost after 2 ms (frank-amiga: 14% of core 0 before). */
-    {
+    if (nespad_on) {
         static bool nes_pending;
         static uint32_t nes_t;
         const uint32_t now = time_us_32();
