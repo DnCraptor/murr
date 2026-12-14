@@ -2174,7 +2174,9 @@ void *frank_video_spare(uint32_t size) { return be_spare(size); }
 int frank_video_vb(void) { return BE_VB; }
 
 #else
-/* ---- the catalogue on the single-mode back-ends: their one mode, no lines ---- */
+/* ---- the catalogue on the fixed-timing back-ends: their rows, no lines ----
+ * (640x480 60 Hz, or the TV outputs' PAL / NTSC: 320x240 and 640x480 from
+ * frank_video_set_mode are pictures on that timing, not rows of their own) */
 int frank_video_vb(void) {
 #if FRANK_VIDEO_HDMI_PIO_OUT
     return FRANK_VB_PIO;
@@ -2183,7 +2185,7 @@ int frank_video_vb(void) {
 #elif FRANK_VIDEO_OUT_TV
     return FRANK_VB_TV;
 #elif FRANK_VIDEO_OUT_VGA
-    return FRANK_VB_VGA_HSTX;   /* DispHSTX: its one mode */
+    return FRANK_VB_VGA_HSTX;   /* DispHSTX: 640x480 60 Hz only, 320x240 or 640x480 on it */
 #else
     return FRANK_VB_PIO;   /* murm: hdmi_pio's scheme, DVI only */
 #endif
