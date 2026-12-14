@@ -3413,10 +3413,13 @@
    "47": [
     "psram"
    ],
-   "6": [
+   "5": [
     "nespad"
    ],
    "7": [
+    "nespad"
+   ],
+   "8": [
     "nespad"
    ]
   },
@@ -3425,8 +3428,9 @@
   "name": "Waveshare RP2350-PiZero",
   "nespad": {
    "clk": 4,
-   "data": 6,
-   "latch": 7
+   "data": 7,
+   "data2": 8,
+   "latch": 5
   },
   "pio": {
    "i2s": 2,

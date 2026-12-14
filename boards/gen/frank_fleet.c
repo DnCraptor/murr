@@ -851,12 +851,15 @@ const frank_board_desc_t frank_board_table[] = {
     /* 2026-11-26 (frank-sdk, the user's decision): the accessory wiring is
      * frank-dos's (BOARD_Z2) and frank-quake2's, not murmnes' / SpeccyP's
      * WS_ZERO2 any more. PS/2 keyboard on GP2/GP3 and mouse on GP0/GP1 (the
-     * mouse shares the UART, as on M2), the NES pad clock 4 / latch 7 / data
-     * 6 (a second pad not wired), PWM right GP10 / left GP11 through the
+     * mouse shares the UART, as on M2), PWM right GP10 / left GP11 through the
      * audio mux on the I2S pins. With the keyboard on GP2/GP3 the PCM5122
      * hat's I2C (also GP2/GP3) cannot be used with a PS/2 keyboard: one or
      * the other. Added the board's own "PIO-USB" USB-C socket: D+ GP28,
      * D- GP29 (CAP_PIO_USB); its pull-up is the GP28 HIGH in the signature. */
+    /* 2026-12-14 (the user's decision): the NES pads follow the pico-speccy /
+     * pico-amiga ZERO2 schematic, not frank-dos: clock GP4, latch GP5, data
+     * GP7, second pad's data GP8. The earlier clock 4 / latch 7 / data 6 is
+     * gone. */
     /* Waveshare RP2350-PiZero, "Z0pa" here. Not a FRANK board: a Pi
      * Zero form factor carrier that the fleet's firmware targets as
      * another platform, so the rig should be able to check one.
@@ -911,8 +914,8 @@ const frank_board_desc_t frank_board_table[] = {
         .pwm_r = 10, .pcm_i2s_data = 21, .pcm_i2s_clk_base = 18, .video_base = 32,
         .psram_cs = 47, .psram_soft_sclk = PIN_NC, .psram_soft_mosi = PIN_NC, .psram_soft_miso = PIN_NC,
         .led_ws2812 = PIN_NC, .led_plain = 25, .esp_uart_tx = PIN_NC, .esp_uart_rx = PIN_NC,
-        .esp_reset = PIN_NC, .esp_gpio0 = PIN_NC, .esp_gpio2 = PIN_NC, .pad_latch = 7,
-        .pad_clk = 4, .pad_d1 = 6, .pad_d2 = PIN_NC, .tape_in = PIN_NC,
+        .esp_reset = PIN_NC, .esp_gpio0 = PIN_NC, .esp_gpio2 = PIN_NC, .pad_latch = 5,
+        .pad_clk = 4, .pad_d1 = 7, .pad_d2 = 8, .tape_in = PIN_NC,
         .i2c_sda = 2, .i2c_scl = 3, .onewire = PIN_NC, .pio_usb_dp = 28,
         .ay_rclk = PIN_NC, .ay_srclk = PIN_NC, .ay_ser = PIN_NC, .dip = PIN_NC,
         .kbd_col_base = PIN_NC, .kbd_row_base = PIN_NC, .kbd_col_len = 0, .kbd_row_len = 0,

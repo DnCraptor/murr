@@ -35,7 +35,7 @@ audio:
   # keyboard: frank_audio probes the HAT only in a build without PS/2.
   hat: {data: 21, bclk: 18, lrck: 19, sda: 2, scl: 3, dac: PCM5122}
 ps2: {kbd_clk: 2, kbd_dat: 3, mouse_clk: 0, mouse_dat: 1}
-nespad: {clk: 4, data: 6, latch: 7}
+nespad: {clk: 4, latch: 5, data: 7, data2: 8}   # pico-speccy / pico-amiga ZERO2 wiring (two pads)
 pio:
   video: 0              # the known-good PiZero assignment
   ps2: 1
