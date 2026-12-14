@@ -27,6 +27,9 @@
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/bootrom.h"
+#if !PICO_RP2040
+#include "boot/picoboot_constants.h"
+#endif
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
@@ -65,6 +68,27 @@ static volatile uint32_t __attribute__((section(".uninitialized_data"))) crash_i
 
 static bool guard_on;   /* frank_boot_guard() ran this boot: scratch[0] is its */
 
+#if !PICO_RP2040
+/* The end of a reboot, all in RAM. Once the PSRAM is out of QPI mode and
+ * clk_sys and the flash timing are the boot ROM's, a fetch from flash read
+ * garbage now and then: the reboot faulted in watchdog_reboot() (a divide by
+ * zero, then a lockup) and the board stayed dead (frank-dos ~RST~, about 1
+ * in 3). The watchdog is triggered by its registers, as watchdog_reboot(0,
+ * 0, 0) would; BOOTSEL by the boot ROM, looked up before. */
+static void __attribute__((noreturn)) __no_inline_not_in_flash_func(reboot_tail)(bool bootsel, rom_reboot_fn rom_reboot) {
+    frank_psram_reset_to_spi();
+    frank_clocks_for_reboot();
+    if (bootsel) rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_BOOTSEL | REBOOT2_FLAG_NO_RETURN_ON_SUCCESS, 10, 0, 0);
+    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+    watchdog_hw->scratch[4] = 0;    /* (a plain boot, not to an address) */
+    hw_set_bits(&psm_hw->wdsel, PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS));
+    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_PAUSE_DBG0_BITS | WATCHDOG_CTRL_PAUSE_DBG1_BITS |
+                                          WATCHDOG_CTRL_PAUSE_JTAG_BITS);
+    hw_set_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_TRIGGER_BITS);
+    while (1) __asm__ volatile("nop");
+}
+#endif
+
 void __attribute__((noreturn)) frank_reboot(bool bootsel) {
     fflush(stdout);
     /* the console's last words out first, but not from a fault handler: the
@@ -89,11 +113,16 @@ void __attribute__((noreturn)) frank_reboot(bool bootsel) {
         busy_wait_us(10);
     }
     save_and_disable_interrupts();
+#if PICO_RP2040
     frank_psram_reset_to_spi();
     frank_clocks_for_reboot();
     if (bootsel) reset_usb_boot(0, 0);
     watchdog_reboot(0, 0, 10);
     while (1) tight_loop_contents();
+#else
+    /* the boot ROM's reboot looked up now, while the flash still reads */
+    reboot_tail(bootsel, (rom_reboot_fn)rom_func_lookup_inline(ROM_FUNC_REBOOT));
+#endif
 }
 
 void __attribute__((noreturn)) frank_reboot_clean(bool bootsel) {

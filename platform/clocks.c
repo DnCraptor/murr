@@ -232,13 +232,25 @@ bool frank_clocks_set_tmds(uint32_t bit_khz) {
     return clock_configure(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLK_SYS, sys_hz, hstx_hz);
 }
 
+/* vreg_set_voltage() without a fetch from flash (it is in flash; here the
+ * flash timing has just changed under it) */
+static void __no_inline_not_in_flash_func(vreg_default)(void) {
+    hw_set_bits(&powman_hw->vreg_ctrl, POWMAN_PASSWORD_BITS | POWMAN_VREG_CTRL_UNLOCK_BITS);
+    while (powman_hw->vreg & POWMAN_VREG_UPDATE_IN_PROGRESS_BITS) __asm__ volatile("nop");
+    hw_write_masked(&powman_hw->vreg, POWMAN_PASSWORD_BITS | ((uint)VREG_VOLTAGE_DEFAULT << POWMAN_VREG_VSEL_LSB),
+                    POWMAN_PASSWORD_BITS | POWMAN_VREG_VSEL_BITS);
+    while (powman_hw->vreg & POWMAN_VREG_UPDATE_IN_PROGRESS_BITS) __asm__ volatile("nop");
+}
+
+/* In RAM to its end, and nothing it calls is in flash: the caller
+ * (frank_reboot) goes on in RAM too */
 void __no_inline_not_in_flash_func(frank_clocks_for_reboot)(void) {
     hw_clear_bits(&clocks_hw->clk[clk_sys].ctrl, CLOCKS_CLK_SYS_CTRL_SRC_BITS);
     while (!(clocks_hw->clk[clk_sys].selected & 1u)) __asm__ volatile("nop");
     if (boot_m0_timing) qmi_hw->m[0].timing = boot_m0_timing;
     __asm__ volatile("dmb" ::: "memory");
     for (volatile int i = 0; i < 100; i++) __asm__ volatile("nop");
-    vreg_set_voltage(VREG_VOLTAGE_DEFAULT);
+    vreg_default();
     vreg_limit_on();
     for (volatile int i = 0; i < 20000; i++) __asm__ volatile("nop");
 }
