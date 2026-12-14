@@ -14,7 +14,8 @@
  *   NES/SNES   up to two pads on the shared latch/clock (frank-dos), the SNES
  *              pad's 12 buttons (pico-speccy).
  * Keys are HID usage codes (class/hid/hid.h HID_KEY_*). Gamepad buttons are the
- * FRANK_PAD_* bits below, the same for every kind of pad.
+ * FRANK_PAD_* bits below, the same for every kind of pad. A menu that wants one
+ * named-key stream from all of them: frank/vkeys.h.
  *
  * USB host on the native port leaves no USB console: build with the UART
  * console (-uart), or put the host on PIO-USB and keep the CDC console

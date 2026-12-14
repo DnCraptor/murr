@@ -705,7 +705,8 @@ endif()
 if(FRANK_NO_I2S)
     target_compile_definitions(frank_input INTERFACE FRANK_NO_I2S=1)
 endif()
-target_sources(frank_input INTERFACE ${FRANK_SDK_DIR}/drivers/input/frank_input.c)
+target_sources(frank_input INTERFACE ${FRANK_SDK_DIR}/drivers/input/frank_input.c
+    ${FRANK_SDK_DIR}/drivers/input/vkeys.c)   # frank/vkeys.h: the menus' key vocabulary, pure C
 target_include_directories(frank_input INTERFACE ${FRANK_SDK_DIR}/drivers/input/include)
 target_link_libraries(frank_input INTERFACE frank_platform hardware_pio hardware_clocks)
 if(FRANK_BOARD_HAS_PS2)

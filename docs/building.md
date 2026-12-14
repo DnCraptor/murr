@@ -23,7 +23,7 @@ frank_firmware(myfw)                          # the platform, linker script, con
 | `frank_video` | `frank/video.h` | 320x240 8-bit rows or a frame buffer, a 256-entry palette; HDMI sound ring. On HSTX also the catalogue of output modes (720x576@50, 800x600; `frank_video_select_mode`), a window with a border, lines in the firmware's own format (`frank_video_set_line_callback`: 12-bit colour, a palette per line), a line counter to pace by ([migrations/video-v2.md](migrations/video-v2.md)) |
 | `frank_audio` | `frank/audio.h` | `frank_audio_init(FRANK_AUDIO_AUTO / I2S / PWM / HDMI, rate)`, `frank_audio_write()` |
 | `frank_storage` | `frank/storage.h` | `frank_sd_mount()`, then FatFs (`f_open`...) |
-| `frank_input` | `frank/input.h` | `frank_input_poll()` each pass; keys as HID usages, mouse, `FRANK_PAD_*` |
+| `frank_input` | `frank/input.h` | `frank_input_poll()` each pass; keys as HID usages, mouse, `FRANK_PAD_*`. `frank/vkeys.h`: the menus' key vocabulary (FabGL's `VK_*` names, pico-speccy's and pico-amiga's menus) as one queue of (key, down) events from every source, the key state, a HID usage's key, a key's character |
 | `frank_link` | `frank/link.h` | Next only: `frank_link_init()`, `frank_link_hello()`, `frank_link_serve()` |
 
 ## Build options

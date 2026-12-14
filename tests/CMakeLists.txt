@@ -30,6 +30,12 @@ frank_lut_test(tmds_lut_test_small FRANK_HDMI_LUT_PAGES=1)
 frank_lut_test(tmds_lut_test_amiga FRANK_VIDEO_MAX_W=800 FRANK_HDMI_LUT_PAGES=4 FRANK_HDMI_LUT_PIC_W=720
     FRANK_HDMI_LUT_SCALES=3 FRANK_HDMI_LUT_FORMATS=7)
 
+# the virtual keys (drivers/input/vkeys.c): the ranges, the HID table, the queue
+add_executable(vkeys_test vkeys_test.c ${FRANK_SDK_DIR}/drivers/input/vkeys.c)
+target_include_directories(vkeys_test PRIVATE ${FRANK_SDK_DIR}/drivers/input/include)
+target_compile_options(vkeys_test PRIVATE -Wall -Wextra -Werror)
+add_test(NAME vkeys COMMAND vkeys_test)
+
 # VGA's PWM sub-samples (drivers/video/vga/vga_pwm.h, pico-speccy's test)
 add_executable(vga_pwm_test vga_pwm_test.c)
 target_include_directories(vga_pwm_test PRIVATE ${FRANK_SDK_DIR}/drivers/video/vga)
