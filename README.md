@@ -70,7 +70,7 @@ cd mcp && python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 | `frank_platform` | `frank/platform.h` | clocks, PSRAM, heap, console, reboot, hang recovery (always linked) |
 | `frank_video` | `frank/video.h` | 320x240 8-bit on HDMI (HSTX/PIO), VGA or composite; HDMI audio; on HSTX a catalogue of modes (720x576@50, 800x600), a window and lines in the firmware's own format |
 | `frank_audio` | `frank/audio.h` | I2S (+TLV320), PWM, HDMI: one ring |
-| `frank_storage` | `frank/storage.h`, `frank/launch.h` | microSD over SPI or SDIO, FatFs R0.15; a USB stick as volume `1:` (`FRANK_USB_MSC`); launching UF2 firmware from the card (`LAUNCHER_KB`) |
+| `frank_storage` | `frank/storage.h`, `frank/launch.h` | microSD over SPI (high speed) or SDIO, FatFs R0.16; a USB stick as volume `1:` (`FRANK_USB_MSC`); launching UF2 firmware from the card (`LAUNCHER_KB`) |
 | `frank_input` | `frank/input.h` | USB host (native or PIO-USB), PS/2, NES pads |
 | `frank_link` | `frank/link.h` | the Next's master-slave link |
 
@@ -97,7 +97,7 @@ Video
   keyboard library's scan code tables
 
 Storage and memory
-- **ChaN**: [FatFs](http://elm-chan.org/fsw/ff/) R0.15
+- **ChaN**: [FatFs](http://elm-chan.org/fsw/ff/) R0.16
 - **Rabbit Hole Computing**: SDIO_RP2350, the SDIO card driver
 - **Elehobica**: the SPI SD card driver
 - **Doug Lea**: dlmalloc 2.8.6

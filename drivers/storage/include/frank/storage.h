@@ -6,10 +6,14 @@
  *
  * The driver follows the board: SPI (hardware SPI on the card's pins, else PIO
  * SPI) or 4-bit SDIO with the SPI driver as its fall-back (FRANK Next). Both
- * check every block's CRC and retry (frank-castle). DMA never writes PSRAM:
- * PSRAM buffers go through an SRAM bounce buffer (frank-react).
- * FatFs R0.15 with exFAT and long names; ffconf.h settings can be overridden
- * with compile definitions (FF_CODE_PAGE, FF_LFN_UNICODE, FF_FS_LOCK, ...).
+ * check every block's CRC and retry (frank-castle; SPI: SDCARD_READ_CRC,
+ * SDCARD_READ_RETRIES). DMA never writes PSRAM: PSRAM buffers go through an
+ * SRAM bounce buffer (frank-react). The SPI driver switches the card to high
+ * speed (CMD6, SCK up to 50 MHz behind a CRC self-test; SDCARD_HIGH_SPEED,
+ * sdcard_set_high_speed(), sdcard_reclock() after a clk_sys change: sdcard.h).
+ * FatFs R0.16 with exFAT and long names; ffconf.h settings can be overridden
+ * with compile definitions (FF_CODE_PAGE, FF_LFN_UNICODE, FF_FS_LOCK,
+ * FF_STR_VOLUME_ID for "SD:" / "USB:", ...).
  *
  * With FRANK_USB_MSC (and a USB host) a USB stick on the host port is FatFs
  * volume 1 ("1:/..."), the card staying "" / "0:" (usb_msc.c, frank-linux's
