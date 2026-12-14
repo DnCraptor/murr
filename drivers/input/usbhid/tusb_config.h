@@ -40,6 +40,11 @@ extern "C" {
 // Host mode. With the host on PIO-USB (USB_CDC_CONSOLE), the native port
 // is a device at the same time: the CDC console (usb_console.c).
 #define CFG_TUH_ENABLED 1
+/* TU_ASSERT counted (hid_app.c usbhid_tusb_assert_hook, the status line),
+ * never a halt under a debugger */
+#if FRANK_USB_HOST
+#define CFG_TUSB_DEBUG_BREAKPOINT usbhid_tusb_assert_hook
+#endif
 #if USB_CDC_CONSOLE
 #define CFG_TUD_ENABLED 1
 #define BOARD_TUD_RHPORT 0
