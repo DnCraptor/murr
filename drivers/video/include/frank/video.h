@@ -47,8 +47,14 @@ extern "C" {
 /* the hi-res mode (frank_video_set_mode): a source pixel per output pixel */
 #define FRANK_VIDEO_HIRES_W 640
 #define FRANK_VIDEO_HIRES_H 480
-/* colours the PIO back-end shows in the hi-res mode: indices are taken & 15 */
+/* colours the PIO back-end shows in the hi-res mode: all 256 on RP2350 (each
+ * channel at the nearest DC-balanced level), the first 16 on RP2040 (indices
+ * are taken & 15) */
+#if PICO_RP2040
 #define FRANK_VIDEO_HIRES_PIO_COLOURS 16
+#else
+#define FRANK_VIDEO_HIRES_PIO_COLOURS 256
+#endif
 /* the pairs mode (frank_video_set_mode(320, 480)): 640x480, each row 320
  * indices, each index two output pixels: the two colours its entry has
  * (frank_video_set_pairs). Every colour on both HDMI back-ends (on PIO each
@@ -70,15 +76,18 @@ typedef const uint8_t *(*frank_video_row_fn)(uint32_t row);
  * SCRATCH_Y. */
 void frank_video_init(void);
 void frank_video_set_row_callback(frank_video_row_fn fn);
-/* 320x240 (the default) or 640x480, before frank_video_start() (on PIO also
- * after: from the next vblank, which it waits for). The 640x480
- * mode has a full palette on HSTX; on PIO (Z0, M1) only its first 16
- * colours, each channel at the nearest DC-balanced TMDS level (a pixel next
- * to any other pixel: there is no pair to balance it, as when each pixel is
- * doubled), so close to the asked colour, not exact; on VGA through PIO
- * (vga_pio) all 256, each the nearest of the ladder's 64 colours (switched at
- * any time). false: a mode the output does not have (DispHSTX's VGA and
- * composite: 320x240 only). */
+/* 320x240 (the default) or 640x480, before frank_video_start() or while the
+ * output runs: then from the next vertical blank, which it waits for (HDMI;
+ * VGA through PIO switches at once). The row callback is asked for the new
+ * mode's rows from that vblank; the vsync callback runs in it after the
+ * change. The 640x480 mode has a full palette on HSTX (BGR555); on PIO all
+ * 256 colours on RP2350 (24 KB from the SRAM heap at the first switch: false
+ * when there is none) and the first 16 on RP2040, each channel at the
+ * nearest DC-balanced TMDS level (52 of 256, 16..239: a pixel next to any
+ * other pixel has no pair to balance it, as a doubled pixel has), so close
+ * to the asked colour, not exact; on VGA through PIO (vga_pio) all 256, each
+ * the nearest of the ladder's 64 colours. false: a mode the output does not
+ * have (DispHSTX's VGA and composite: 320x240 only). */
 bool frank_video_set_mode(int w, int h);
 int frank_video_width(void);
 int frank_video_height(void);
@@ -104,12 +113,24 @@ void frank_video_set_dvi(bool dvi);
 /* DVI for the rest of this boot, whatever frank_video_set_dvi asks, and no
  * HDMI sound (frank_audio_available(FRANK_AUDIO_HDMI) false): for a key held
  * at power-on when the sink shows nothing. Any time. frank_input_poll calls
- * it for DEL held in the first seconds after boot (frank/input.h); a
- * firmware with an HDMI sound setting puts it back to its default when it
- * finds frank_video_dvi_forced(), so the next boots start in DVI too. */
+ * it for DEL held in the first seconds after boot (frank/input.h). The sound
+ * playing on HDMI moves to the board's own output (FRANK_AUDIO_AUTO) at
+ * once, and frank_audio_init(FRANK_AUDIO_HDMI) gives AUTO for the rest of
+ * the boot. The standard, every firmware: the sound's default is
+ * FRANK_AUDIO_AUTO (the board's DAC, HAT or PWM; HDMI only on a board with
+ * none), so the picture starts as DVI; a firmware with an HDMI sound
+ * setting puts it back to that default and saves it when it finds
+ * frank_video_dvi_forced(), so the next boots start in DVI too. */
 void frank_video_force_dvi(void);
 /* forced (or a FRANK_HDMI_DVI build) */
 bool frank_video_dvi_forced(void);
+/* The PIO back-end's 640x480 mode needs about 27 KB of SRAM (a line's
+ * symbols for every colour), taken when the mode is first turned on: from the
+ * SRAM heap, unless the firmware defines this and lends a region of its own,
+ * at least n bytes. A lent region is the firmware's again while the mode is
+ * off (the back-end sets it up anew each time the mode is turned on). */
+#include <stddef.h>
+void *frank_video_hires_memory(size_t n);
 /* Starts the output, its IRQ bound to the calling core (core 1). */
 void frank_video_start(void);
 /* Starts the output on the calling core (core 1) and never returns: idle (in

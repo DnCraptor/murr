@@ -122,14 +122,18 @@ static bool backend_mode(int w, int h) {
  * interrupt it never does. So row_fn runs in the interrupt, as on HDMI:
  * keep it short (a pointer into SRAM; a PSRAM row costs a few microseconds
  * of the 31.7 of a line). clk_sys stays the firmware's; clk_hstx is 252 MHz
- * (DispHSTX's "fast" 640x480 timing) or 126 MHz from it, whichever divides. */
+ * (DispHSTX's "fast" 640x480 timing) or 126 MHz from it, whichever divides.
+ * The slot is 640 pixels and one line a row: 320x240 is doubled here, both
+ * ways, as each line is filled; 640x480 (frank_video_set_mode) is copied as
+ * it is. The two change at the vertical blank. */
 #include "disphstx.h"
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/structs/bus_ctrl.h"
 #define VGA_RING 8
-static uint8_t vga_ring[VGA_RING][FRANK_VIDEO_W] __attribute__((aligned(4)));
-static int32_t ring_row[VGA_RING];
+static uint8_t vga_ring[VGA_RING][FRANK_VIDEO_HIRES_W] __attribute__((aligned(4)));
+static int32_t ring_row[VGA_RING];   /* the scan line each slot holds */
+static volatile bool vga_hires, vga_hires_want;
 static u16 pal565[256];
 static u32 palvga[2 * 256];
 static uint16_t pal_next[256];
@@ -159,7 +163,7 @@ void frank_video_init(void) {
     for (int i = 0; i < VGA_RING; i++) ring_row[i] = -1;
     DispHstxVModeInitTime(&vmode, t);
     DispHstxVModeAddStrip(&vmode, -1);
-    DispHstxVModeAddSlot(&vmode, 2, 2, FRANK_VIDEO_W, DISPHSTX_FORMAT_PAT_8_PAL, vga_ring, FRANK_VIDEO_W,
+    DispHstxVModeAddSlot(&vmode, 1, 1, FRANK_VIDEO_HIRES_W, DISPHSTX_FORMAT_PAT_8_PAL, vga_ring, FRANK_VIDEO_HIRES_W,
                          pal565, palvga, NULL, VGA_RING, 0, 0);
 }
 void frank_video_set_vsync_callback(void (*fn)(void)) { vsync_fn = fn; }
@@ -174,29 +178,41 @@ void frank_video_set_palette(const uint8_t *rgb, int stride) {
 void frank_video_set_dvi(bool dvi) { (void)dvi; }
 
 /* core 1, in DispHSTX's line interrupt, before it renders VGA line `line`
- * from the ring: that row and the one after it into their slots. At the
- * first blank line the ring is emptied for the next frame. */
+ * from the ring: that line and the one after it into their slots, a 320x240
+ * row doubled across, a 640x480 row as it is. At the first blank line the
+ * ring is emptied for the next frame and a mode asked for is taken. */
 static void __not_in_flash_func(vga_line)(int line) {
     if (line >= 480) {
-        if (line == 480)
+        if (line == 480) {
             for (int i = 0; i < VGA_RING; i++) ring_row[i] = -1;
+            vga_hires = vga_hires_want;
+        }
         return;
     }
-    const int row = line >> 1;
+    const bool hi = vga_hires;
     for (int k = 0; k < 2; k++) {
-        const int r = row + k;
-        if (r >= FRANK_VIDEO_H) break;
-        const int s = r % VGA_RING;
-        if (ring_row[s] == r) continue;
-        const uint8_t *src = row_fn ? row_fn((uint32_t)r) : NULL;
+        const int l = line + k;
+        if (l >= 480) break;
+        const int s = l % VGA_RING;
+        if (ring_row[s] == l) continue;
+        const uint8_t *src = row_fn ? row_fn((uint32_t)(hi ? l : l >> 1)) : NULL;
         uint32_t *d = (uint32_t *)vga_ring[s];
-        if (src) {
+        if (!src) {
+            for (int i = 0; i < FRANK_VIDEO_HIRES_W / 4; i++) d[i] = 0;
+        } else if (hi) {
             const uint32_t *w = (const uint32_t *)src;
-            for (int i = 0; i < FRANK_VIDEO_W / 4; i++) d[i] = w[i];
-        } else {
-            for (int i = 0; i < FRANK_VIDEO_W / 4; i++) d[i] = 0;
+            for (int i = 0; i < FRANK_VIDEO_HIRES_W / 4; i++) d[i] = w[i];
+        } else {   /* each pixel twice: a word of four, two words */
+            const uint32_t *w = (const uint32_t *)src;
+            for (int i = 0; i < FRANK_VIDEO_W / 4; i++) {
+                const uint32_t p = w[i];
+                const uint32_t lo = (p & 0xFFu) | (p & 0xFFu) << 8 | (p & 0xFF00u) << 8 | (p & 0xFF00u) << 16;
+                const uint32_t up = (p >> 16 & 0xFFu) | (p >> 16 & 0xFFu) << 8 | (p >> 16 & 0xFF00u) << 8 |
+                                    (p >> 16 & 0xFF00u) << 16;
+                d[2 * i] = lo, d[2 * i + 1] = up;
+            }
         }
-        ring_row[s] = r;
+        ring_row[s] = l;
     }
 }
 
@@ -238,7 +254,11 @@ static void vga_start(void (*idle)(void)) {
 void frank_video_start(void) { vga_start(NULL); }
 uint32_t frank_video_frame_count(void) { return frames; }
 const char *frank_video_backend(void) { return "vga"; }
-static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK_VIDEO_H; }
+static bool backend_mode(int w, int h) {
+    if (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) return vga_hires_want = false, true;
+    if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return vga_hires_want = true, true;
+    return false;
+}
 
 #elif FRANK_VIDEO_OUT_COMPOSITE
 /* ================= composite PAL/NTSC: frank-test's tv-software, PIO ================= */
@@ -249,8 +269,10 @@ static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK
 #include "graphics.h"
 static uint8_t pal_rgb[256 * 3];
 static bool pal_set, tv_pal, started;
+/* rows up to 480: 640x480 is interlaced, each field the half of them
+ * (tv-software.c tv_hires) */
 static const uint8_t *__not_in_flash_func(on_row)(uint32_t row) {
-    return row_fn && row < FRANK_VIDEO_H ? row_fn(row) : NULL;
+    return row_fn && row < FRANK_VIDEO_HIRES_H ? row_fn(row) : NULL;
 }
 static void apply_palette(void) {
     for (int i = 0; i < 256; i++)
@@ -296,7 +318,11 @@ void frank_video_start(void) {
 }
 uint32_t frank_video_frame_count(void) { return tv_fields; }
 const char *frank_video_backend(void) { return "composite"; }
-static bool backend_mode(int w, int h) { return w == FRANK_VIDEO_W && h == FRANK_VIDEO_H; }
+static bool backend_mode(int w, int h) {
+    if (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) return tv_hires_want = false, true;
+    if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return tv_hires_want = true, true;
+    return false;
+}
 
 #elif FRANK_VIDEO_HDMI_MURM
 /* ================= murm: plain DVI over PIO (murm386's), any board's pins ================= */
@@ -461,7 +487,27 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line) {
     line->pixels = dst;
 }
 
+/* a mode change, taken at the vertical blank so that no frame is half one
+ * mode and half the other (frank_video_set_mode waits for it) */
+#define FRANK_VIDEO_DEFERRED_MODE 1
+static volatile int mode_want = -1;   /* 0 320x240, 1 hi-res, 2 pairs */
+static volatile bool video_running;
+static void video_mode_apply(bool hi, bool pr) {
+    if (!video_running) {
+        hires = hi;
+        pairs = pr;
+        return;
+    }
+    mode_want = pr ? 2 : hi ? 1 : 0;
+    while (mode_want >= 0) tight_loop_contents();   /* (a frame at most) */
+}
+
 static void __not_in_flash_func(on_vsync)(void) {
+    if (mode_want >= 0) {
+        hires = mode_want == 1;
+        pairs = mode_want == 2;
+        mode_want = -1;
+    }
     /* (volatile: a plain loop becomes a call to memcpy, which is in flash) */
     if (pal_pending) {
         for (int i = 0; i < 256; i++) ((volatile uint16_t *)pal16)[i] = pal16_next[i];
@@ -529,7 +575,10 @@ void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int strid
 #endif
 
 void frank_video_set_dvi(bool dvi) { psxv_set_dvi_mode(dvi || FRANK_VIDEO_DVI || dvi_forced); }
-void frank_video_start(void) { psxv_start(); }
+void frank_video_start(void) {
+    psxv_start();
+    video_running = true;
+}
 uint32_t frank_video_frame_count(void) { return psxv_frame_count; }
 const char *frank_video_backend(void) { return "hstx"; }
 static bool backend_mode(int w, int h) {
@@ -600,7 +649,7 @@ uint32_t frank_video_frame_count(void) { return psxv_frame_count; }
 const char *frank_video_backend(void) { return "pio"; }
 static bool backend_mode(int w, int h) {
     if (w == FRANK_VIDEO_W && h == FRANK_VIDEO_H) return hdmi_pio_set_hires(false), true;
-    if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return hdmi_pio_set_hires(true), true;
+    if (w == FRANK_VIDEO_HIRES_W && h == FRANK_VIDEO_HIRES_H) return hdmi_pio_set_hires(true);
 #if FRANK_VIDEO_PAIRS
     if (w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H) return hdmi_pio_set_pairs(true), true;
 #endif
@@ -619,9 +668,12 @@ void frank_video_set_pairs(const uint8_t *rgb_a, const uint8_t *rgb_b, int strid
 }
 #endif
 
+extern void frank_audio_dvi_forced(void) __attribute__((weak));   /* frank_audio, when linked */
+
 void frank_video_force_dvi(void) {
     dvi_forced = true;
     frank_video_set_dvi(true);
+    if (frank_audio_dvi_forced) frank_audio_dvi_forced();   /* the sound off HDMI */
 }
 bool frank_video_dvi_forced(void) { return dvi_forced || FRANK_VIDEO_DVI; }
 
@@ -629,8 +681,12 @@ bool frank_video_set_mode(int w, int h) {
     if (!backend_mode(w, h)) return false;
     mode_w = w;
     mode_h = h;
+#if FRANK_VIDEO_DEFERRED_MODE
+    video_mode_apply(w == FRANK_VIDEO_HIRES_W, w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H);
+#else
     hires = w == FRANK_VIDEO_HIRES_W;
     pairs = w == FRANK_VIDEO_PAIRS_W && h == FRANK_VIDEO_PAIRS_H;
+#endif
     return true;
 }
 
