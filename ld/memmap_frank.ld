@@ -18,7 +18,7 @@
  *    in CMake; the SDK's copies in ld/ are empty): frank_memory.ld inside
  *    MEMORY, frank_ram_first.ld at ORIGIN(RAM) (a 64 KB-aligned window: the
  *    LUT video backend, pico-amiga's .hdmi_lut), frank_post_data.ld after .data
- *    (code overlays with their load images in flash: pico-amiga's Musashi
+ *    and .tdata (code overlays with their load images in flash: pico-amiga's Musashi
  *    handler sets, pico-speccy's windows), frank_post_bss.ld after .bss.
  * SPDX-License-Identifier: BSD-3-Clause (the SDK's licence)
  */
@@ -253,14 +253,17 @@ SECTIONS
         . = ALIGN(4);
     } > RAM AT> FLASH
 
-    INCLUDE "frank_post_data.ld" /* frank-sdk: a firmware's sections after .data (code overlays) */
-
     .tdata : {
         . = ALIGN(4);
 		*(.tdata .tdata.* .gnu.linkonce.td.*)
         /* All data end */
         __tdata_end = .;
     } > RAM AT> FLASH
+
+    /* frank-sdk: after .tdata, not between it and .data, so that .data's end
+     * reads as the SDK's (a firmware may edit the script around it) */
+    INCLUDE "frank_post_data.ld" /* frank-sdk: a firmware's sections after .data (code overlays) */
+
     PROVIDE(__data_end__ = .);
 
     /* __etext is (for backwards compatibility) the name of the .data init source pointer (...) */
