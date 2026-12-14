@@ -153,7 +153,9 @@ void *frank_video_hires_memory(size_t n);
  * the palette keeps its own value: the lines are made from the 16-bit
  * colours, not from the indices. strength 0..10: how dark the second line
  * is. From the next line; the palette's colours from its next change
- * (frank_video_set_palette). false: not on this output, or not built in. */
+ * (frank_video_set_palette). The common path's only: false once the line
+ * builder is in (a line callback, a window or a catalogue mode), whose own
+ * grille is FRANK_VIDEO_GRILLE. false: not on this output, or not built in. */
 enum { FRANK_CRT_OFF, FRANK_CRT_SCANLINES, FRANK_CRT_GRILLE };
 bool frank_video_set_crt(int mode, int strength);
 /* Starts the output, its IRQ bound to the calling core (core 1). */

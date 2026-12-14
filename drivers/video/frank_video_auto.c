@@ -111,6 +111,8 @@ void fvh_frank_video_tft_panel(uint8_t madctl, bool invert);
 void fvv_frank_video_tft_panel(uint8_t madctl, bool invert);
 void fvh_frank_video_set_clock_drive(bool soft);
 void fvv_frank_video_set_clock_drive(bool soft);
+bool fvh_frank_video_set_crt(int mode, int strength);
+bool fvv_frank_video_set_crt(int mode, int strength);
 void __attribute__((noreturn)) fvh_frank_video_run(void (*idle)(void));
 void __attribute__((noreturn)) fvv_frank_video_run(void (*idle)(void));
 
@@ -203,6 +205,7 @@ void frank_video_force_dvi(void) {
     else fvh_frank_video_force_dvi();
 }
 bool frank_video_dvi_forced(void) { return is_vga() ? fvv_frank_video_dvi_forced() : fvh_frank_video_dvi_forced(); }
+bool frank_video_set_crt(int mode, int strength) { return is_vga() ? fvv_frank_video_set_crt(mode, strength) : fvh_frank_video_set_crt(mode, strength); }
 void frank_video_start(void) {
     if (is_vga()) fvv_frank_video_start();
     else fvh_frank_video_start();

@@ -30,6 +30,7 @@
 #define frank_video_set_dvi FV_NAME(frank_video_set_dvi)
 #define frank_video_force_dvi FV_NAME(frank_video_force_dvi)
 #define frank_video_dvi_forced FV_NAME(frank_video_dvi_forced)
+#define frank_video_set_crt FV_NAME(frank_video_set_crt)
 #define frank_video_start FV_NAME(frank_video_start)
 #define frank_video_set_composite_pal FV_NAME(frank_video_set_composite_pal)
 #define frank_video_frame_count FV_NAME(frank_video_frame_count)

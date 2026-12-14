@@ -158,8 +158,11 @@ static void set_window_now(const frank_window_t *w);
  * (the hi-res mode) 1:1 */
 static void __not_in_flash_func(rows_as_lines)(uint32_t row, uint32_t sub, frank_line_t *out) {
     (void)sub;
-    out->px = row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
-    out->w = (uint16_t)mode_w;
+    /* the mode shown, not the one asked for: on HSTX a change waits for the
+     * vertical blank (FRANK_VIDEO_DEFERRED_MODE) */
+    const uint32_t h = pairs ? FRANK_VIDEO_PAIRS_H : hires ? FRANK_VIDEO_HIRES_H : FRANK_VIDEO_H;
+    out->px = row_fn && row < h ? row_fn(row) : NULL;
+    out->w = (uint16_t)(pairs ? FRANK_VIDEO_PAIRS_W : hires ? FRANK_VIDEO_HIRES_W : FRANK_VIDEO_W);
     out->fmt = FRANK_PX_PAL8;
     out->xscale = hires ? 1 : 2;
 }
@@ -182,7 +185,14 @@ static const uint8_t *__not_in_flash_func(tv_row)(uint32_t row) {
         tv_line_fn(row, 0, &l);
         return l.fmt == FRANK_PX_PAL8 && l.w >= FRANK_VIDEO_W ? (const uint8_t *)l.px : NULL;
     }
-    return row_fn && row < (uint32_t)mode_h ? row_fn(row) : NULL;
+    /* composite: rows up to 480 whatever the mode, as 640x480 is interlaced
+     * and taken at the field's start (tv-software.c tv_hires) */
+#if FRANK_VIDEO_OUT_COMPOSITE
+    const uint32_t h = FRANK_VIDEO_HIRES_H;
+#else
+    const uint32_t h = (uint32_t)mode_h;
+#endif
+    return row_fn && row < h ? row_fn(row) : NULL;
 }
 #endif
 
@@ -1150,8 +1160,11 @@ static void crt_build(void) {
     else crt_shown = T, crt_mode = crt_mode_next;
 }
 
+static bool builder;   /* the line builder in (below) */
+
 bool frank_video_set_crt(int mode, int strength) {
     if (mode < FRANK_CRT_OFF || mode > FRANK_CRT_GRILLE) return false;
+    if (builder && mode != FRANK_CRT_OFF) return false;   /* the builder's own: FRANK_VIDEO_GRILLE */
     crt_strength = strength < 0 ? 0 : strength > 10 ? 10 : strength;
     crt_mode_next = mode;
     if (mode != FRANK_CRT_OFF) crt_build();
