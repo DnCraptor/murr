@@ -265,7 +265,10 @@ static inline void __scratch_x("") set_dma_size(dma_channel_hw_t *ch, uint32_t s
     hw_write_masked(&ch->al1_ctrl, size << DMA_CH0_CTRL_TRIG_DATA_SIZE_LSB, DMA_CH0_CTRL_TRIG_DATA_SIZE_BITS);
 }
 
-static void __scratch_x("") hstx_resync(void)
+/* In SRAM, not SCRATCH_X: a rare path (a resync asked for, a mode change), and
+ * SCRATCH_X is 4 KB shared with the firmware's own tables (frank-diablo keeps
+ * 2.3 KB there: the driver's IRQ code must stay under 1.8 KB). */
+static void __not_in_flash_func(hstx_resync)(void)
 {
     // 1. Abort DMA chains. PING and PONG chain to each other: their EN bits
     // off first (RP2350-E5: an abort of a channel another one chains into can
