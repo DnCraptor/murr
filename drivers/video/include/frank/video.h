@@ -131,6 +131,17 @@ bool frank_video_dvi_forced(void);
  * off (the back-end sets it up anew each time the mode is turned on). */
 #include <stddef.h>
 void *frank_video_hires_memory(size_t n);
+/* A CRT's look for the 320x240 mode, on HSTX HDMI only, in a build with
+ * FRANK_VIDEO_CRT=1 (7 KB of tables): FRANK_CRT_SCANLINES makes each row's
+ * second line a darker copy of its first (the first a little brighter, so
+ * the picture keeps its brightness); FRANK_CRT_GRILLE also tints the output
+ * columns red, green and blue in turn (an aperture grille). Every colour of
+ * the palette keeps its own value: the lines are made from the 16-bit
+ * colours, not from the indices. strength 0..10: how dark the second line
+ * is. From the next line; the palette's colours from its next change
+ * (frank_video_set_palette). false: not on this output, or not built in. */
+enum { FRANK_CRT_OFF, FRANK_CRT_SCANLINES, FRANK_CRT_GRILLE };
+bool frank_video_set_crt(int mode, int strength);
 /* Starts the output, its IRQ bound to the calling core (core 1). */
 void frank_video_start(void);
 /* Starts the output on the calling core (core 1) and never returns: idle (in
