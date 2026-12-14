@@ -33,6 +33,7 @@ list(TRANSFORM _psram PREPEND ${FRANK_SDK_DIR}/platform/)
 target_sources(frank_platform INTERFACE
     ${_clocks}
     ${FRANK_SDK_DIR}/platform/console.c
+    ${FRANK_SDK_DIR}/platform/console_uart.c
     ${_flash_config}
     ${FRANK_SDK_DIR}/platform/heap.c
     ${FRANK_SDK_DIR}/platform/init.c

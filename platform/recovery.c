@@ -496,6 +496,11 @@ void frank_prof_core1_init(void) {
 
 void frank_prof_pairs(bool on) { prof_pairs = on; }
 
+void frank_prof_buffer(void *mem) {
+    if (prof_buf && prof_n < PROF_SAMPLES) return;   /* not under a running sampler */
+    prof_buf = (uint32_t *)mem;
+}
+
 void frank_prof_start(uint32_t us) {
 #if PICO_RP2040
     if (stall_alarm < 0) {
@@ -529,6 +534,13 @@ void frank_prof_start_core1(uint32_t us) {
     sample1_us = us;
     prof_core1 = true;
     FRANK_RECOVERY_TIMER->alarm[PROF1_ALARM] = FRANK_RECOVERY_TIMER->timerawl + us;
+}
+
+void frank_prof_stop(void) {
+    prof_core1 = false;
+    sample_us = STALL_US;
+    stall_div = 0;
+    prof_n = PROF_SAMPLES + 1;   /* nothing taken, nothing to dump, until the next start */
 }
 
 bool frank_prof_dump_if_done(void) {

@@ -64,6 +64,24 @@ void frank_console_feed(int ch);
 typedef void (*frank_cmd_fn)(const char *args);
 void frank_console_add(const char *name, frank_cmd_fn fn, const char *help);
 
+/* A UART console started at run time, for a firmware built with FRANK_CONSOLE
+ * none whose log is a setting on pins of its own (pico-amiga's Debug > UART
+ * log). Output goes into `ring` (`size` bytes, a power of two; NULL: malloc'd)
+ * and out through the UART's TX interrupt on this core: a printf waits only when
+ * the ring is full (in an interrupt it drops the rest instead). rx_pin < 0: no
+ * input; else frank_console_poll() reads the UART's FIFO (32 bytes: commands,
+ * not pastes). The UART is the one whose TX that pin can be. */
+bool frank_console_uart_start(int tx_pin, int rx_pin, uint32_t baud, void *ring, uint32_t size);
+bool frank_console_uart_active(void);
+/* The ring elsewhere (PSRAM, once it is up), what it holds kept; a malloc'd
+ * one is freed. */
+void frank_console_uart_move(void *ring, uint32_t size);
+/* Everything out on the wire (boot steps; before the pins are lent out). */
+void frank_console_uart_flush(void);
+/* The baud rate again after clk_peri moved; the pins back after a probe borrowed them. */
+void frank_console_uart_reclock(void);
+void frank_console_uart_pins(void);
+
 extern volatile bool frank_verbose;    /* "~VERB~" toggles it */
 extern volatile bool frank_scripted;   /* a "~C" came: scripts drive the firmware */
 
@@ -139,10 +157,16 @@ static inline uint32_t frank_cyccnt(void) { return *(volatile uint32_t *)0xE0001
 /* 4096 samples of core 0's PC every `us` (jittered), then printed between
  * "PROF BEGIN n" and "PROF END" by frank_prof_dump_if_done() (tools/prof.py). */
 void frank_prof_start(uint32_t us);
+/* The samples' 16 KB from the firmware (e.g. its own PSRAM area) instead of
+ * frank_sram_malloc / frank_psram_malloc at the first start. Before the start. */
+#define FRANK_PROF_BUFFER_BYTES (4096u * 4u)
+void frank_prof_buffer(void *mem);
 void frank_prof_pairs(bool pc_and_lr);
 void frank_prof_core1_init(void);      /* on core 1: sample it too */
 void frank_prof_start_core1(uint32_t us);
 bool frank_prof_dump_if_done(void);
+/* Sampling stopped where it is (a firmware's profiler turned off): no dump. */
+void frank_prof_stop(void);
 
 /* ---- heap: newlib's malloc on two dlmalloc spaces ---- */
 
