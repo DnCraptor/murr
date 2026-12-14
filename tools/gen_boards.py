@@ -272,6 +272,16 @@ def header(b, bases):
     # the PSRAM and flash values are tuned for the board's own clock: at any
     # other (a firmware's -DFRANK_CPU_MHZ) the safe maxima, the delays computed
     L.append(f"#define FRANK_BOARD_CPU_MHZ {c['cpu_mhz']}   // the clock the PSRAM/flash values are tuned for")
+    # the tuned values once more under their own names, whatever the build's
+    # clock: a firmware that moves the clock at run time (a settings menu)
+    # takes them when it is back at the board's clock
+    if not rp2040 and "psram_mhz" in c:
+        L.append(f"#define FRANK_BOARD_PSRAM_MHZ {c['psram_mhz']}")
+    if "psram_rxdelay" in c:
+        L.append(f"#define FRANK_BOARD_PSRAM_RXDELAY {c['psram_rxdelay']}")
+    L.append(f"#define FRANK_BOARD_FLASH_MHZ {c['flash_mhz']}")
+    if "flash_rxdelay" in c:
+        L.append(f"#define FRANK_BOARD_FLASH_RXDELAY {c['flash_rxdelay']}")
     L.append("#if FRANK_CPU_MHZ == FRANK_BOARD_CPU_MHZ")
     if not rp2040:
         dflt("FRANK_PSRAM_MHZ", c["psram_mhz"])

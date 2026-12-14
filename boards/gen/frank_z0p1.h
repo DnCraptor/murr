@@ -71,6 +71,7 @@ pico_board_cmake_set_default(PICO_FLASH_SIZE_BYTES, (16 * 1024 * 1024))
 #define FRANK_VREG VREG_VOLTAGE_1_30
 #endif
 #define FRANK_BOARD_CPU_MHZ 252   // the clock the PSRAM/flash values are tuned for
+#define FRANK_BOARD_FLASH_MHZ 66
 #if FRANK_CPU_MHZ == FRANK_BOARD_CPU_MHZ
 #ifndef FRANK_FLASH_MHZ
 #define FRANK_FLASH_MHZ 66

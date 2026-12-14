@@ -299,6 +299,7 @@ unsigned __not_in_flash_func(frank_audio_write)(const uint32_t *frames, unsigned
 }
 
 static int asked_kind = -1;   /* what frank_audio_init returned: SPEAKER, HAT... */
+static uint32_t out_rate;     /* the rate it was started at */
 
 bool frank_audio_available(frank_audio_out_t out) {
     switch (out) {
@@ -342,6 +343,12 @@ int frank_audio_switch(frank_audio_out_t out, uint32_t rate) {
     return frank_audio_init(out, rate);
 }
 
+/* frank_video_force_dvi (DEL held at power-on): the sound off HDMI, to the
+ * board's own output, at once */
+void frank_audio_dvi_forced(void) {
+    if (out_kind == FRANK_AUDIO_HDMI) frank_audio_switch(FRANK_AUDIO_AUTO, out_rate);
+}
+
 const char *frank_audio_name(void) {
     static const char *names[] = {"none", "i2s", "pwm", "hdmi"};
     if (out_kind >= 0 && asked_kind == FRANK_AUDIO_SPEAKER) return "speaker";
@@ -357,6 +364,15 @@ const char *frank_audio_name(void) {
 extern int testPins(uint32_t pin0, uint32_t pin1);
 
 int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
+#if !(FRANK_VIDEO_OUT_VGA || FRANK_VIDEO_OUT_COMPOSITE || FRANK_VIDEO_DVI)
+    /* DEL held at power-on: no HDMI sound this boot, the board's own output
+     * instead of none (a firmware's saved choice of HDMI) */
+    if (out == FRANK_AUDIO_HDMI && frank_video_dvi_forced && frank_video_dvi_forced()) {
+        printf("audio: DVI forced: the board's own output instead of HDMI\n");
+        out = FRANK_AUDIO_AUTO;
+    }
+#endif
+    out_rate = rate;
     const frank_audio_out_t asked = out;
     /* the codec to one output, or the HAT: all I2S underneath */
     if (out == FRANK_AUDIO_SPEAKER || out == FRANK_AUDIO_HEADPHONES) {
@@ -388,6 +404,10 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
         out = FRANK_AUDIO_I2S;
     }
 #endif
+    /* the board's DAC or its RC filter, found once: the probe reads the I2S
+     * pins, which a running I2S output drives (a second AUTO read PWM) */
+    static int auto_found = -1;
+    if (out == FRANK_AUDIO_AUTO && auto_found >= 0) out = (frank_audio_out_t)auto_found;
     if (out == FRANK_AUDIO_AUTO) {
 #if defined(FRANK_HAS_AUDIO_I2S) && defined(FRANK_HAS_AUDIO_PWM)
         gpio_init(FRANK_AUDIO_I2S_DATA);
@@ -409,6 +429,7 @@ int frank_audio_init(frank_audio_out_t out, uint32_t rate) {
 #else
         out = FRANK_AUDIO_HDMI;
 #endif
+        auto_found = (int)out;
     }
     bool ok = false;
     switch (out) {

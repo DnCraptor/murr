@@ -5,6 +5,8 @@
   frank cmd BOARD 'clocks'     one ~C command, up to its OK line
   frank unstick BOARD          release a stuck PSRAM (RAM-only program), back to BOOTSEL
   frank console BOARD [SECS] [SEND...]
+  frank put BOARD LOCAL /PATH  a file to the board's card (~C put~)
+  frank get BOARD /PATH LOCAL  a file from the board's card (~C get~)
   frank watch DIR              two frames 10 s apart and a verdict
   frank audio [HZ]             the capture's audio: RMS and peak
   frank build DIR BOARD        configure + build, errors and memory
@@ -38,6 +40,10 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "console":
             secs = float(rest[1]) if len(rest) > 1 else 3
             print(bench.console(rest[0], rest[2:], secs))
+        elif cmd == "put":
+            print(bench.put(rest[0], rest[1], rest[2]))
+        elif cmd == "get":
+            print(bench.get(rest[0], rest[1], rest[2]))
         elif cmd == "watch":
             r = bench.watch(rest[0] if rest else ".")
             print(json.dumps(r.__dict__, indent=1))

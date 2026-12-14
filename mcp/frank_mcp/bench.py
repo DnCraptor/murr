@@ -164,12 +164,7 @@ def status(wait: float = 0) -> dict:
 
 # ---------------------------------------------------------------- console
 
-def console(board: str, send: list[str] | None = None, seconds: float = 3.0,
-            until: str | None = None) -> str:
-    """Send each string (e.g. "~C help~") and read the console for `seconds`,
-    or until `until` appears. Reading and sending share one open port: the
-    console cannot be captured by one process and written by another."""
-    import serial as pyserial
+def _console_port(board: str) -> str:
     cfg = board_cfg(board)
     ser = cfg["serial"]
     port = uart_port(cfg) if cfg.get("console") == "uart" else console_port(ser, wait=10)
@@ -180,12 +175,33 @@ def console(board: str, send: list[str] | None = None, seconds: float = 3.0,
     if not port:
         raise BenchError(f"{board}: no console port for serial {ser}, and no probe UART "
                          "(in BOOTSEL? a HID build?)")
+    return port
+
+
+def _paced(s, text: bytes) -> None:
+    """A UART console has a 32-byte FIFO and no flow control, read by the
+    firmware's loop maybe once a frame: a longer line, written at once, lost
+    its tail. 16 bytes at a time, 20 ms apart."""
+    for i in range(0, len(text), 16):
+        s.write(text[i:i + 16])
+        s.flush()
+        if i + 16 < len(text):
+            time.sleep(0.02)
+
+
+def console(board: str, send: list[str] | None = None, seconds: float = 3.0,
+            until: str | None = None) -> str:
+    """Send each string (e.g. "~C help~") and read the console for `seconds`,
+    or until `until` appears. Reading and sending share one open port: the
+    console cannot be captured by one process and written by another."""
+    import serial as pyserial
+    port = _console_port(board)
     out = b""
     try:
         with pyserial.Serial(port, 115200, timeout=0.1) as s:
             s.dtr = True
             for m in send or []:
-                s.write(m.encode())
+                _paced(s, m.encode())
                 # read while waiting: an answer followed by a reboot (~C x~~RST~)
                 # was lost with the port, still in the OS buffer
                 gap = time.time() + 0.2
@@ -205,6 +221,74 @@ def command(board: str, cmd: str, seconds: float = 5.0) -> str:
     """one "~C cmd~", up to its "OK name" line"""
     name = cmd.split()[0]
     return console(board, [f"~C {cmd}~"], seconds, until=f"OK {name}")
+
+
+# ---------------------------------------------------------------- files on the card
+
+def _sum(data: bytes) -> str:
+    """the firmware's check: sum = sum * 31 + byte, 32 bits"""
+    t = 0
+    for b in data:
+        t = (t * 31 + b) & 0xFFFFFFFF
+    return f"{t:08x}"
+
+
+def put(board: str, local: str, remote: str) -> str:
+    """a file to the board's card ("~C put PATH SIZE~", frank_storage.c):
+    512 bytes at a time, each answered with "+" once written"""
+    import serial as pyserial
+    data = open(local, "rb").read()
+    with pyserial.Serial(_console_port(board), 115200, timeout=0.2) as s:
+        s.reset_input_buffer()
+        _paced(s, f"~C put {remote} {len(data)}~".encode())
+        buf, end = b"", time.time() + 5
+        while b"PUT READY" not in buf and b"PUT FAIL" not in buf and time.time() < end:
+            buf += s.read(256)
+        if b"PUT READY" not in buf:
+            raise BenchError(f"put: no PUT READY: {buf[-200:]!r}")
+        for i in range(0, len(data), 512):
+            s.write(data[i:i + 512])
+            end = time.time() + 5
+            while s.read(1) != b"+":
+                if time.time() > end:
+                    raise BenchError(f"put: no answer after {i} bytes")
+        buf, end = b"", time.time() + 10
+        while b"PUT OK" not in buf and b"PUT FAIL" not in buf and time.time() < end:
+            buf += s.read(256)
+    lines = [ln for ln in buf.decode(errors="replace").splitlines() if "PUT" in ln]
+    line = lines[-1] if lines else "no answer"
+    if "PUT OK" not in line or line.split()[-1] != _sum(data):
+        raise BenchError(f"put {remote}: {line} (the sum should be {_sum(data)})")
+    return f"{local} -> {remote}: {len(data)} bytes"
+
+
+def get(board: str, remote: str, local: str) -> str:
+    """a file from the board's card ("~C get PATH~": hex lines between
+    "GET size" and "GET END sum")"""
+    import serial as pyserial
+    data, size, want = bytearray(), None, None
+    with pyserial.Serial(_console_port(board), 115200, timeout=5) as s:
+        s.reset_input_buffer()
+        _paced(s, f"~C get {remote}~".encode())
+        end = time.time() + 120
+        while time.time() < end:
+            line = s.readline().decode(errors="replace").strip()
+            if line.startswith("GET FAIL"):
+                raise BenchError(line)
+            if line.startswith("GET END"):
+                want = line.split()[2]
+                break
+            if line.startswith("GET "):
+                size = int(line.split()[1])
+            elif size is not None and line:
+                try:
+                    data += bytes.fromhex(line)
+                except ValueError:
+                    pass   # a console line of the firmware's own
+    if want is None or len(data) != size or _sum(data) != want:
+        raise BenchError(f"get {remote}: {len(data)} of {size} bytes, sum {_sum(data)} not {want}")
+    open(local, "wb").write(data)
+    return f"{remote} -> {local}: {size} bytes"
 
 
 # ---------------------------------------------------------------- flash

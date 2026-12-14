@@ -43,7 +43,10 @@ typedef enum {
 bool frank_audio_available(frank_audio_out_t out);
 
 /* Returns the output in use (the one asked, or what AUTO chose), or -1 if
- * the board has none of the kind asked. */
+ * the board has none of the kind asked. AUTO: a DAC HAT, the board's DAC or
+ * PWM, HDMI only on a board with none: the default a firmware should give
+ * its sound setting, the picture then plain DVI (frank/video.h). HDMI while
+ * DEL forced DVI at power-on: AUTO. */
 int frank_audio_init(frank_audio_out_t out, uint32_t sample_rate);
 /* The same at run time: stops the output that plays (its PIO, DMA, pins and
  * interrupt given back) and starts out. Returns as frank_audio_init. */

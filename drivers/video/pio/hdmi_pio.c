@@ -13,10 +13,11 @@
  * The output state machine sends 10 instructions a pixel (clk_sys / 2 at
  * 504 MHz: 25.2 MHz). It is fed by DMA channel "conv", 16 bytes (two
  * pixels) at a time, from the address the address state machine makes of
- * each 16-bit index of the line: 0x2008_0000 | index << 4. Indices 0..255 are
- * the palette (SCRATCH_X, rewritten from a staged copy at vblank), 256..335
- * the HDMI entries (SCRATCH_Y): control symbols, the null islands and two
- * slots the IRQ encodes packets into.
+ * each 16-bit index of the line: 0x2000_0000 | index << 4, so an index can
+ * name any 16 bytes of SRAM, SCRATCH_X and SCRATCH_Y included. The palette
+ * (SCRATCH_X, rewritten from a staged copy at vblank) starts at index
+ * pal_idx, the HDMI entries (SCRATCH_Y) 256 entries after it: control
+ * symbols, the null islands and two slots the IRQ encodes packets into.
  *
  * DMA channel "line" sends the indices of a line in 4 blocks, loaded by
  * channel "ctrl" from the line's block list: the front porch with the data
@@ -26,11 +27,14 @@
  * after: its list, its island, its row.
  *
  * frank-sdk, the hi-res mode (hdmi_pio_set_hires): a line's own 640 pixels,
- * two to an index. The 256 palette entries are then the pairs of the first
- * 16 colours (index a << 4 | b), each pixel a TMDS symbol balanced by itself
- * (five ones in ten bits): a doubled pixel balances against its complement,
- * two different neighbours cannot. Each channel is the nearest level such a
- * symbol decodes to (bal_sym).
+ * each a TMDS symbol balanced by itself (five ones in ten bits): a doubled
+ * pixel balances against its complement, two different neighbours cannot.
+ * Each channel is the nearest level such a symbol decodes to (bal_sym, 52
+ * of 256 levels, 16..239). On RP2350 every one of the 256 colours: the IRQ
+ * expands the line's 640 indices into its symbols (frank-kickstart's
+ * hdmi_pio640), and the line's index list walks that buffer, 16 bytes an
+ * index. On RP2040, which cannot afford the expansion, the first 16 colours:
+ * the 256 palette entries are their pairs (index a << 4 | b).
  *
  * frank-sdk, the pairs mode (hdmi_pio_set_pairs, frank-dos's HDMI driver): a
  * line's own 320 indices, each two output pixels of any two colours the
@@ -100,7 +104,10 @@ enum {
     E_COUNT = 80,
 };
 #define ISLAND_ENTRIES 18 /* 36 pixels: 2 guard, 32 packet, 2 guard */
-#define IDX(e) (256 + (e))
+/* the first palette entry's index; an HDMI entry's (hdmi_tab: 4 KB after) */
+static uint16_t pal_idx;
+#define IDX(e) (pal_idx + 256 + (e))
+#define SRAM_INDEX(p) ((uint16_t)(((uintptr_t)(p) - SRAM_BASE) >> 4))
 
 /* the two 4 KB banks, one after the other: one 64 KB window */
 static uint32_t pal_tab[1024] __attribute__((section(".scratch_x.hdmi_pal"), aligned(4096)));
@@ -152,6 +159,26 @@ static uint64_t stage_pr[256][2];
 #endif
 static uint16_t bal_sym[256]; /* 8-bit level -> the nearest DC-balanced data symbol */
 static uint16_t hi_rows[4][ROW_PIXELS] __attribute__((aligned(4)));
+
+/* RP2350: the hi-res mode in all 256 colours (see the top). Its memory comes
+ * from the SRAM heap at the first switch to it: a firmware that stays at
+ * 320x240 keeps the 24 KB. */
+#ifndef FRANK_VIDEO_HIRES_FULL
+#define FRANK_VIDEO_HIRES_FULL (!PICO_RP2040)
+#endif
+#if FRANK_VIDEO_HIRES_FULL
+#define HIRES_W (2 * ROW_PIXELS)
+typedef struct {
+    uint64_t sym[4][HIRES_W];        /* a line's symbols (16-byte aligned: an index each two) */
+    uint16_t ramp[4][ROW_PIXELS];    /* the index lists that send them */
+    uint64_t pal[256];               /* each colour's balanced symbol, as shown */
+    uint64_t stage[256];             /* ... as staged, taken at the next vblank */
+    uint64_t black;
+} hires_full_t;
+static hires_full_t *hf;
+static uint8_t last_rgb[256][3];     /* the palette last loaded: hf->stage is made of it */
+static void fill_line(uint64_t *dst, uint64_t v);
+#endif
 
 static hdmi_pio_row_cb_t row_cb;
 static psxv_vsync_cb_t vsync_cb;
@@ -372,7 +399,47 @@ static void __not_in_flash_func(set_pairs)(void) {
  * from what was loaded last: a text screen and a 320x240 game in one run */
 static volatile bool running;
 static volatile int hires_want = -1;   /* 0 320x240, 1 hi-res, 2 pairs */
+#if FRANK_VIDEO_HIRES_FULL
+static void make_stage_full(void) {
+    for (int i = 0; i < 256; i++)
+        hf->stage[i] = ser3(bal_sym[last_rgb[i][2]], bal_sym[last_rgb[i][1]], bal_sym[last_rgb[i][0]]);
+}
+
+/* the mode's memory: the SRAM heap's, unless the firmware lends a region of
+ * its own (frank_video_hires_memory, frank/video.h) */
+__attribute__((weak)) void *frank_video_hires_memory(size_t n) {
+    extern void *frank_sram_malloc(size_t n);
+    return frank_sram_malloc(n);
+}
+
+/* the mode's memory, taken once, set up each time the mode is turned on (a
+ * lent region is the firmware's again while the mode is off); false: none */
+static bool hires_full_alloc(void) {
+    if (!hf) {
+        uint8_t *m = frank_video_hires_memory(sizeof(hires_full_t) + 15);
+        if (!m) return false;
+        hf = (hires_full_t *)(((uintptr_t)m + 15) & ~(uintptr_t)15);
+    }
+    hf->black = ser3(bal_sym[0], bal_sym[0], bal_sym[0]);
+    for (int k = 0; k < 4; k++) {
+        fill_line(hf->sym[k], hf->black);
+        for (int i = 0; i < ROW_PIXELS; i++) hf->ramp[k][i] = (uint16_t)(SRAM_INDEX(hf->sym[k]) + i);
+    }
+    make_stage_full();
+    for (int i = 0; i < 256; i++) hf->pal[i] = hf->stage[i];
+    return true;
+}
+#endif
+
 static void set_mode_want(int m) {
+#if FRANK_VIDEO_HIRES_FULL
+    if (m == 1) {
+        while (running && stage_pending) tight_loop_contents();
+        make_stage_full();   /* the palette as loaded, for the mode */
+        if (!running)
+            for (int i = 0; i < 256; i++) hf->pal[i] = hf->stage[i];
+    }
+#endif
     if (!running) {
         hires = m == 1;
         pairs = m == 2;
@@ -381,45 +448,91 @@ static void set_mode_want(int m) {
     hires_want = m;
     while (hires_want >= 0) tight_loop_contents();   /* (a frame at most) */
 }
-void hdmi_pio_set_hires(bool on) { set_mode_want(on ? 1 : 0); }
+bool hdmi_pio_set_hires(bool on) {
+#if FRANK_VIDEO_HIRES_FULL
+    if (on && !hires_full_alloc()) return false;
+#endif
+    set_mode_want(on ? 1 : 0);
+    return true;
+}
 #if FRANK_VIDEO_PAIRS
 void hdmi_pio_set_pairs(bool on) { set_mode_want(on ? 2 : 0); }
 #endif
 
-/* 640 8-bit pixels to 320 indices of pairs (the first 16 colours) */
+/* 640 8-bit pixels to 320 indices of pairs (the first 16 colours: RP2040) */
 static void __not_in_flash_func(convert_row_hires)(uint16_t *dst, const uint8_t *src) {
+    const uint32_t base = pal_idx;   /* a multiple of 256: OR adds it */
 #if PICO_RP2040
     /* ARMv6-M faults on unaligned word loads. Keep the fast aligned path. */
     if ((uintptr_t)src & 3u) {
         for (int i = 0; i < ROW_PIXELS; i++)
-            dst[i] = ((src[2 * i] & 15u) << 4) | (src[2 * i + 1] & 15u);
+            dst[i] = (uint16_t)(base | ((src[2 * i] & 15u) << 4) | (src[2 * i + 1] & 15u));
         return;
     }
 #endif
     const uint32_t *s = (const uint32_t *)src;
     uint32_t *d = (uint32_t *)dst;
+    const uint32_t b2 = base | base << 16;
     for (int i = 0; i < ROW_PIXELS / 2; i++) {
         uint32_t w = s[i];
-        d[i] = ((w & 0xf) << 4 | (w >> 8 & 0xf)) | ((w >> 16 & 0xf) << 4 | (w >> 24 & 0xf)) << 16;
+        d[i] = b2 | ((w & 0xf) << 4 | (w >> 8 & 0xf)) | ((w >> 16 & 0xf) << 4 | (w >> 24 & 0xf)) << 16;
     }
 }
 
 /* 8-bit pixels to 16-bit indices */
 static void __not_in_flash_func(convert_row)(uint16_t *dst, const uint8_t *src) {
+    const uint32_t base = pal_idx;   /* a multiple of 256: OR adds it */
 #if PICO_RP2040
     if ((uintptr_t)src & 3u) {
-        for (int i = 0; i < ROW_PIXELS; i++) dst[i] = src[i];
+        for (int i = 0; i < ROW_PIXELS; i++) dst[i] = (uint16_t)(base | src[i]);
         return;
     }
 #endif
     const uint32_t *s = (const uint32_t *)src;
     uint32_t *d = (uint32_t *)dst;
+    const uint32_t b2 = base | base << 16;
     for (int i = 0; i < ROW_PIXELS / 4; i++) {
         uint32_t w = s[i];
-        d[2 * i] = (w & 0xff) | (w & 0xff00) << 8;
-        d[2 * i + 1] = (w >> 16 & 0xff) | (w >> 24) << 16;
+        d[2 * i] = b2 | (w & 0xff) | (w & 0xff00) << 8;
+        d[2 * i + 1] = b2 | (w >> 16 & 0xff) | (w >> 24) << 16;
     }
 }
+
+#if FRANK_VIDEO_HIRES_FULL
+/* 640 indices to their symbols (frank-kickstart's hdmi_pio640): four pixels a
+ * pass, four LDRDs from the palette and one STM of the eight words, in
+ * integer registers (no FPU state in the IRQ). About 8 us a line at 504 MHz. */
+static void __not_in_flash_func(expand_line)(uint64_t *dst, const uint8_t *src, const uint64_t *p) {
+    const uint32_t *s = (const uint32_t *)src;
+    const uint32_t *end = s + HIRES_W / 4;
+    __asm volatile(
+        "1:\n"
+        "ldr    r3, [%[s]], #4\n"
+        "uxtb   r6, r3\n"
+        "ubfx   r8, r3, #8, #8\n"
+        "ubfx   r10, r3, #16, #8\n"
+        "lsr    r12, r3, #24\n"
+        "add    r6, %[p], r6, lsl #3\n"
+        "add    r8, %[p], r8, lsl #3\n"
+        "add    r10, %[p], r10, lsl #3\n"
+        "add    r12, %[p], r12, lsl #3\n"
+        "ldrd   r6, r7, [r6]\n"
+        "ldrd   r8, r9, [r8]\n"
+        "ldrd   r10, r11, [r10]\n"
+        "ldrd   r12, lr, [r12]\n"
+        "stmia  %[d]!, {r6-r12, lr}\n"
+        "cmp    %[s], %[e]\n"
+        "bne    1b\n"
+        : [s] "+r"(s), [d] "+r"(dst)
+        : [p] "r"(p), [e] "r"(end)
+        : "r3", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "lr", "cc", "memory");
+}
+
+static void __not_in_flash_func(fill_line)(uint64_t *dst, uint64_t v) {
+    volatile uint32_t *d = (volatile uint32_t *)dst;   /* (not memset: it is in flash) */
+    for (int i = 0; i < HIRES_W; i++) d[2 * i] = (uint32_t)v, d[2 * i + 1] = (uint32_t)(v >> 32);
+}
+#endif
 
 static inline void set_block(block_t *b, const void *read, uint32_t count, uint32_t ctrl) {
     b->read = read;
@@ -467,12 +580,21 @@ static void __not_in_flash_func(prepare_line)(uint32_t line, uint32_t slot) {
     if (!blank && (hires || pairs)) {
         uint16_t *row = hi_rows[line & 3];
         const uint8_t *src = row_cb ? row_cb(line) : NULL;
+#if FRANK_VIDEO_HIRES_FULL
+        if (hires) {   /* the line's symbols, sent through their fixed index list */
+            row = hf->ramp[line & 3];
+            if (src)
+                expand_line(hf->sym[line & 3], src, hf->pal);
+            else
+                fill_line(hf->sym[line & 3], hf->black);
+        } else
+#endif
         if (src && pairs)
             convert_row(row, src);
         else if (src)
             convert_row_hires(row, src);
         else
-            for (int i = 0; i < ROW_PIXELS; i++) row[i] = 0;
+            for (int i = 0; i < ROW_PIXELS; i++) row[i] = pal_idx;
         set_block(&b[2], dvi_now ? rest_active_dvi : rest_active, 54, ctrl_irq);
         set_block(&b[3], row, ROW_PIXELS, ctrl_quiet);
     } else if (!blank) {
@@ -482,7 +604,7 @@ static void __not_in_flash_func(prepare_line)(uint32_t line, uint32_t slot) {
             if (src)
                 convert_row(row, src);
             else
-                for (int i = 0; i < ROW_PIXELS; i++) row[i] = 0;
+                for (int i = 0; i < ROW_PIXELS; i++) row[i] = pal_idx;
         }
         set_block(&b[2], dvi_now ? rest_active_dvi : rest_active, 54, ctrl_irq);
         set_block(&b[3], row, ROW_PIXELS, ctrl_quiet);
@@ -520,9 +642,15 @@ static void __not_in_flash_func(dma_irq)(void) {
                 set_pr();
             else
 #endif
-            if (hires)
+            if (hires) {
+#if FRANK_VIDEO_HIRES_FULL
+                volatile uint32_t *d = (volatile uint32_t *)hf->pal;   /* word copies in the IRQ */
+                const uint32_t *src = (const uint32_t *)hf->stage;
+                for (int i = 0; i < 512; i++) d[i] = src[i];
+#else
                 set_pairs();
-            else
+#endif
+            } else
                 for (int i = 0; i < 256; i++) set_pal_entry(i, stage[i]);
             stage_pending = 0;
         }
@@ -557,7 +685,13 @@ void hdmi_pio_load_palette(const uint8_t *rgb, int stride) {
         const uint8_t *c = rgb + i * stride;
         stage[i] = ser3(tmds_table[c[2]], tmds_table[c[1]], tmds_table[c[0]]);
         if (i < 16) stage_hi[i] = ser3(bal_sym[c[2]], bal_sym[c[1]], bal_sym[c[0]]);
+#if FRANK_VIDEO_HIRES_FULL
+        last_rgb[i][0] = c[0], last_rgb[i][1] = c[1], last_rgb[i][2] = c[2];
+#endif
     }
+#if FRANK_VIDEO_HIRES_FULL
+    if (hf && (hires || hires_want == 1)) make_stage_full();
+#endif
 }
 
 #if FRANK_VIDEO_PAIRS
@@ -721,9 +855,7 @@ static void make_tables(void) {
 void psxv_init(void) {
     frank_pio_video_check_tmds();
     hard_assert((uint32_t)hdmi_tab == (uint32_t)pal_tab + 4096);
-#if PICO_RP2040
-    hard_assert(((uintptr_t)pal_tab & 0xffffu) + sizeof pal_tab + sizeof hdmi_tab <= 65536u);
-#endif
+    pal_idx = SRAM_INDEX(pal_tab);
     make_tables();
 
     for (int i = 0; i < 4; i++) dma_channel_claim(i);
@@ -733,12 +865,12 @@ void psxv_init(void) {
     FRANK_PIO_VIDEO == 2 && FRANK_PIO2_GPIO_BASE
     pio_set_gpio_base(PIO_VIDEO, 16); /* 0 or 16 only: GPIO 16..47 */
 #endif
-    /* the address machine: the window | index << 4 */
+    /* the address machine: SRAM_BASE | index << 4 (x: its top 12 bits) */
     static uint16_t conv_instr[5];
     conv_instr[0] = pio_encode_pull(false, true);
     conv_instr[1] = pio_encode_in(pio_null, 4);
-    conv_instr[2] = pio_encode_in(pio_osr, 12);
-    conv_instr[3] = pio_encode_in(pio_x, 16);
+    conv_instr[2] = pio_encode_in(pio_osr, 16);
+    conv_instr[3] = pio_encode_in(pio_x, 12);
     conv_instr[4] = pio_encode_push(false, true);
     static const struct pio_program conv_program = {.instructions = conv_instr, .length = 5, .origin = -1};
     /* the output: a pixel in 10 steps on the 3 data pairs, the clock by side-set */
@@ -754,7 +886,7 @@ void psxv_init(void) {
     sm_config_set_wrap(&cc, off_conv, off_conv + conv_program.length - 1);
     sm_config_set_in_shift(&cc, true, false, 32);
     pio_sm_init(PIO_VIDEO, SM_CONV, off_conv, &cc);
-    pio_set_x(PIO_VIDEO, SM_CONV, (uint32_t)pal_tab >> 16);
+    pio_set_x(PIO_VIDEO, SM_CONV, SRAM_BASE >> 20);
 
     cc = pio_get_default_sm_config();
     sm_config_set_wrap(&cc, off_video, off_video + video_program.length - 1);

@@ -124,11 +124,15 @@ static void __no_inline_not_in_flash_func(setup_qpi)(unsigned cs, unsigned mhz) 
     if (divisor == 1 && clock_hz > 100000000) divisor = 2;
     int rxdelay = divisor;
     if (clock_hz / divisor > 100000000) rxdelay += 1;
-#if defined(FRANK_PSRAM_RXDELAY) && defined(FRANK_BOARD_CPU_MHZ) && !FRANK_RUNTIME_BOARD
-    /* tuned for the board's own clock, and only there: a firmware that moves
-     * the clock at run time (a settings menu) re-times at another, where the
-     * rule's value holds (6 at 252 MHz in a 504 MHz image, the rule's 3) */
-    if (!freq_cap_mhz && clock_hz == FRANK_BOARD_CPU_MHZ * 1000000) rxdelay = FRANK_PSRAM_RXDELAY;
+#if defined(FRANK_BOARD_PSRAM_RXDELAY) && defined(FRANK_BOARD_PSRAM_MHZ) && !FRANK_RUNTIME_BOARD
+    /* tuned for the board's own clock and PSRAM speed, and only there: a
+     * firmware that moves the clock at run time (a settings menu) re-times
+     * at others, where the rule's value holds (6 at 252 MHz in a 504 MHz
+     * image, the rule's 3). Also when the image was built for another clock
+     * (a 252 MHz build moved to the board's 504). */
+    if (!freq_cap_mhz && clock_hz == FRANK_BOARD_CPU_MHZ * 1000000 &&
+        divisor == (FRANK_BOARD_CPU_MHZ + FRANK_BOARD_PSRAM_MHZ - 1) / FRANK_BOARD_PSRAM_MHZ)
+        rxdelay = FRANK_BOARD_PSRAM_RXDELAY;
 #endif
     if (rxdelay > 7) rxdelay = 7;                        /* a 3-bit field */
     const int period_fs = (int)(1000000000000000ll / clock_hz);

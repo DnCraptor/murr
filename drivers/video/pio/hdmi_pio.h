@@ -38,10 +38,12 @@ void psxv_start(void);
  * the next vblank after hdmi_pio_show_palette(). Waits for a pending one. */
 void hdmi_pio_load_palette(const uint8_t *rgb, int stride);
 /* frank-sdk: 640x480, a source pixel per output pixel, rows 0..479 of 640
- * bytes; only the first 16 colours (indices & 15), balanced symbols. Before
- * psxv_init(), or while the output runs: then from the next vblank (it waits
- * for it, a frame at most), the palette table remade for the mode. */
-void hdmi_pio_set_hires(bool on);
+ * bytes, each channel at the nearest DC-balanced TMDS level (52 of 256,
+ * 16..239): all 256 colours on RP2350 (24 KB from the SRAM heap at the first
+ * switch: false when there is none), the first 16 (indices & 15) on RP2040.
+ * Before psxv_start(), or while the output runs: then from the next vblank
+ * (it waits for it, a frame at most), the palette table remade for the mode. */
+bool hdmi_pio_set_hires(bool on);
 /* frank-sdk: 640x480 as 320 indices a line, rows 0..479, each index two
  * output pixels of the two colours hdmi_pio_load_pairs gave it (frank-dos) */
 void hdmi_pio_set_pairs(bool on);
