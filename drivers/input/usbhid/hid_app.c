@@ -132,32 +132,13 @@ static void process_kbd_report(hid_keyboard_report_t const *report, hid_keyboard
     uint8_t released_mods = prev_report->modifier & ~(report->modifier);
     uint8_t pressed_mods = report->modifier & ~(prev_report->modifier);
 
-    // Map modifier bits to pseudo-keycodes (using high byte to distinguish)
-    // These will be translated in the wrapper
-    if (released_mods & (KEYBOARD_MODIFIER_LEFTSHIFT | KEYBOARD_MODIFIER_RIGHTSHIFT)) {
-        queue_key_action(0xE1, 0); // SHIFT released (HID Left Shift)
-    }
-    if (pressed_mods & (KEYBOARD_MODIFIER_LEFTSHIFT | KEYBOARD_MODIFIER_RIGHTSHIFT)) {
-        queue_key_action(0xE1, 1); // SHIFT pressed
-    }
-    if (released_mods & (KEYBOARD_MODIFIER_LEFTCTRL | KEYBOARD_MODIFIER_RIGHTCTRL)) {
-        queue_key_action(0xE0, 0); // CTRL released
-    }
-    if (pressed_mods & (KEYBOARD_MODIFIER_LEFTCTRL | KEYBOARD_MODIFIER_RIGHTCTRL)) {
-        queue_key_action(0xE0, 1); // CTRL pressed
-    }
-    if (released_mods & (KEYBOARD_MODIFIER_LEFTALT | KEYBOARD_MODIFIER_RIGHTALT)) {
-        queue_key_action(0xE2, 0); // ALT released
-    }
-    if (pressed_mods & (KEYBOARD_MODIFIER_LEFTALT | KEYBOARD_MODIFIER_RIGHTALT)) {
-        queue_key_action(0xE2, 1); // ALT pressed
-    }
-    /* the Windows key (GUI): firmware hotkeys such as Win+F12 need to see it held */
-    if (released_mods & (KEYBOARD_MODIFIER_LEFTGUI | KEYBOARD_MODIFIER_RIGHTGUI)) {
-        queue_key_action(0xE3, 0);
-    }
-    if (pressed_mods & (KEYBOARD_MODIFIER_LEFTGUI | KEYBOARD_MODIFIER_RIGHTGUI)) {
-        queue_key_action(0xE3, 1);
+    /* Each modifier bit is its own key, HID usage 0xE0 + bit (Left Ctrl, Shift,
+     * Alt, GUI, then Right Ctrl, Shift, Alt, GUI), as PS/2 reports them: the
+     * left and right ones merged, Right Ctrl and Right Alt (frank-amiga's
+     * joystick fire buttons) and the right GUI never came. */
+    for (int b = 0; b < 8; b++) {
+        if (released_mods & (1u << b)) queue_key_action((uint8_t)(0xE0 + b), 0);
+        if (pressed_mods & (1u << b)) queue_key_action((uint8_t)(0xE0 + b), 1);
     }
 
     // Check for released keys
@@ -1000,8 +981,13 @@ void usbhid_get_keyboard_state(usbhid_keyboard_state_t *state) {
 }
 
 int usbhid_key_held(uint8_t keycode) {
-    for (int i = 0; i < CFG_TUH_HID; i++)
-        if (find_keycode_in_report(&kbd_prev[i], keycode)) return 1;
+    for (int i = 0; i < CFG_TUH_HID; i++) {
+        if (keycode >= 0xE0 && keycode <= 0xE7) {   /* a modifier: its bit */
+            if (kbd_prev[i].modifier & (1u << (keycode - 0xE0))) return 1;
+        } else if (find_keycode_in_report(&kbd_prev[i], keycode)) {
+            return 1;
+        }
+    }
     return 0;
 }
 
