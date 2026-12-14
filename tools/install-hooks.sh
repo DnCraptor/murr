@@ -1,9 +1,9 @@
 #!/bin/bash
 #
-# frank-sdk — the common base of FRANK RP2350 firmware
+# MURR — the common base of RP2040/RP2350 firmware
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
-# https://github.com/rh1tech/frank-sdk
+# https://github.com/rh1tech/murr
 # SPDX-License-Identifier: MIT
 #
 # Installs the repository's git hooks (once per clone): commit-msg,

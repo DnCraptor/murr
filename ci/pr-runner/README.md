@@ -17,7 +17,7 @@ Pushes to `main` stay on the trusted runners `rbx1-frank-sdk-1..3` (label
   blocked: they trust rbx1's address, and container traffic leaves with it. A
   slot checks the rules before each container and starts nothing without them.
 - **Token.** `/etc/frank-sdk-pr/token` is a fine-grained token for
-  rh1tech/frank-sdk only, with Administration: read and write (to create JIT
+  rh1tech/murr only, with Administration: read and write (to create JIT
   runners). It is root-only and never enters a container.
 - **Trusted runners.** A pull request runs its own copy of the workflow and can
   name any label. So the trusted runners run `trusted-job-started.sh` as their

@@ -31,6 +31,11 @@ uint8_t* text_buffer = NULL;
 static const uint8_t *(*tv_row_fn)(uint32_t row);
 static void (*tv_vsync_fn)(void);
 volatile uint32_t tv_fields;
+/* frank-sdk: 640x480 asked (tv_hires_want), and as this frame shows it: the
+ * picture interlaced, the even rows in the first field and the odd ones in
+ * the second, 640 across; else 320x240, the same rows in both fields */
+volatile bool tv_hires_want;
+static bool tv_hires;
 #if PICO_RP2040
 volatile uint32_t tv_irq_max_us, tv_irq_overruns, tv_fifo_stalls;
 #endif
@@ -55,7 +60,7 @@ typedef struct tv_out_mode_t {
 //параметры по умолчанию
 tv_out_mode_t tv_out_mode = {
     .tv_system = g_TV_OUT_NTSC,
-    .N_lines = _524_lines,
+    .N_lines = _525_lines,   /* frank-sdk: interlaced, for 640x480 (tv_hires) */
     .mode_bpp = GRAPHICSMODE_DEFAULT,
     .c_freq = _3579545,
     .color_index = 1.0, //0-1
@@ -65,7 +70,7 @@ tv_out_mode_t tv_out_mode = {
 
 static const tv_out_mode_t tv_out_mode0 = {
     .tv_system = g_TV_OUT_NTSC,
-    .N_lines = _524_lines,
+    .N_lines = _525_lines,
     .mode_bpp = GRAPHICSMODE_DEFAULT,
     .c_freq = _3579545,
     .color_index = 1.0,
@@ -76,7 +81,7 @@ static const tv_out_mode_t tv_out_mode0 = {
 //параметры по умолчанию
 tv_out_mode_t tv_out_mode1 = {
     .tv_system = g_TV_OUT_PAL,
-    .N_lines = _624_lines,
+    .N_lines = _625_lines,
     .mode_bpp = GRAPHICSMODE_DEFAULT,
     .c_freq = _4433619,
     .color_index = 1.0, //0-1
@@ -192,6 +197,12 @@ static int dma_chan = -1;
 static uint32_t conv_colorNORM[2][256]; //2к
 static uint32_t conv_colorINV[2][256]; //2к
 static uint32_t* conv_color[2];
+/* frank-sdk: 640x480 (tv_hires) builds its samples from these apart, the
+ * brightness through a notch at the colour carrier (no "rainbow" on thin
+ * strokes): each colour's level and its 4 carrier samples, both line kinds */
+static uint8_t luma_lvl[256];
+static int8_t chroma_smp[2][256][4];
+static uint8_t dac_code[64];   /* a level 0..63, as the DAC's pins have it */
 
 //палитра сохранённая
 static uint8_t paletteRGB[3][256];
@@ -457,6 +468,12 @@ void graphics_set_palette(uint8_t i, uint32_t color888) {
     }
 
 
+    /* frank-sdk: the parts kept apart for 640x480 */
+    luma_lvl[i] = (uint8_t)Y8;
+    for (int k = 0; k < 4; k++) chroma_smp[0][i][k] = cd0[k], chroma_smp[1][i][k] = cd1[k];
+    if (!dac_code[63])
+        for (int v = 0; v < 64; v++) dac_code[v] = CONV_DAC(v) | (1 << SYNC_PIN);
+
     uint32_t Y32 = (Y8 << 24) | (Y8 << 16) | (Y8 << 8) | (Y8 << 0);
     int8_t* yi = &Y32;
     int8_t* ci = &cd0_32;
@@ -517,6 +534,7 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
              * zero whenever the screen happens to be still. */
             tv_frames_emitted++;
             input_buffer = graphics_buffer.data;
+            tv_hires = tv_hires_want;   /* frank-sdk: a mode changes between frames */
         }
 
         /* frank-sdk: a field starts (an interlaced frame's second half way through) */
@@ -929,6 +947,7 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
             int d_end = 0;
             int buffer_shift = 0;
             int y = -1;
+            int field = 0;
 
             switch (tv_out_mode.N_lines) {
                 case _624_lines:
@@ -939,21 +958,30 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                     if ((line_active > 4) && (line_active < 310)) { y = line_active - 23; }; //-23
                     if ((line_active > 317) && (line_active < 622)) { y = line_active - 335; }; //-335
                     y -= 24;
+                    field = line_active > 312;
                     break;
                 case _524_lines:
                 case _525_lines:
                     di = (tv_out_mode.c_freq == _4433619) ? 0xB6 / 2 : 0xDE / 2;
 
 
-                    if ((line_active > 8) && (line_active < 262)) { y = line_active - 20; };
-                    if ((line_active > 271)) { y = line_active - 282; };
+                    /* frank-sdk: 4 lines lower than tv-software had it (-20, -282):
+                     * the top rows were under the overscan (a capture cut 10 of 480) */
+                    if ((line_active > 8) && (line_active < 262)) { y = line_active - 24; };
+                    if ((line_active > 271)) { y = line_active - 286; };
+                    field = line_active > 262;
                     break;
             }
+            /* frank-sdk: 640x480: the field's half of the rows, twice as many
+             * pixels in the same samples */
+            const bool hi = tv_hires && video_mode.N_lines > 400;
+            const int src_w = hi ? 640 : (int)graphics_buffer.width;
+            if (hi) di *= 2;
 
             /* frank-sdk: the row, from the callback or the buffer */
             const uint8_t *row_src = NULL;
             if (y >= 0 && y < 240 && tv_out_mode.mode_bpp == GRAPHICSMODE_DEFAULT) {
-                if (tv_row_fn) row_src = tv_row_fn((uint32_t)y);
+                if (tv_row_fn) row_src = tv_row_fn((uint32_t)(hi ? 2 * y + field : y));
                 else if (input_buffer) row_src = input_buffer + y * graphics_buffer.width;
             }
             if ((y >= 240) || (y < 0) || (input_buffer == NULL && !row_src)
@@ -1085,6 +1113,32 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                         case GRAPHICSMODE_DEFAULT: {
                             //для 8-битного буфера
                             const uint8_t* input_buffer8 = row_src;
+                            if (hi) {
+                                /* frank-sdk: 640 across: the brightness of each sample
+                                 * averaged with the one half a carrier cycle back (the
+                                 * notch at the carrier), the colour added as it is */
+                                const int ph = conv_color[li] == conv_colorINV[li] ? 2 : 0;
+                                const int8_t (*cs)[4] = chroma_smp[li];
+                                uint8_t color = *input_buffer8++;
+                                int yc = luma_lvl[color], y1 = yc, y2 = yc;
+                                const int8_t *cc = cs[color];
+                                output_buffer8 += buffer_shift;
+                                int x = 0;
+                                for (int i = 0; i < video_mode.img_W - d_end; i++) {
+                                    int v = ((yc + y2) >> 1) + cc[(i + ph) & 3];
+                                    *output_buffer8++ = dac_code[v < 0 ? 0 : v > 63 ? 63 : v];
+                                    y2 = y1, y1 = yc;
+                                    next_ibuf -= di;
+                                    if (next_ibuf <= 0) {
+                                        x++;
+                                        color = x < src_w ? *input_buffer8++ : TV_BORDER_INDEX;
+                                        yc = luma_lvl[color];
+                                        cc = cs[color];
+                                        next_ibuf += 0x100;
+                                    }
+                                }
+                                break;
+                            }
 
                             // todo bgcolor
                             uint8_t color = graphics_buffer.shift_x ? TV_BORDER_INDEX : *input_buffer8++;
@@ -1099,8 +1153,7 @@ static bool __time_critical_func(video_timer_callbackTV)(repeating_timer_t* rt) 
                                 next_ibuf -= di;
                                 if (next_ibuf <= 0) {
                                     x++;
-                                    if (x > graphics_buffer.shift_x && x < graphics_buffer.shift_x + graphics_buffer.
-                                        width) {
+                                    if (x > graphics_buffer.shift_x && x < graphics_buffer.shift_x + src_w) {
                                         color = *input_buffer8++;
                                     }
                                     else {

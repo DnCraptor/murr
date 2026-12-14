@@ -80,6 +80,21 @@ void usbhid_gamepad_axes(int8_t axes[4]);
 /** Non-zero while at least one gamepad is connected. */
 int usbhid_gamepad_connected(void);
 
+/** Pads one by one, numbered in the order they were connected (a pad keeps
+ * its number while others come and go): how many numbers are in use
+ * (the highest connected + 1), a pad's buttons (GP_*), its VID << 16 | PID
+ * (0: no pad at that number). */
+#define USBHID_PAD_SLOTS 4
+/** Each HID interface: VID:PID, its descriptor's reports, taken as a pad or
+ * not, the reports received and the last one (the "keys" command). */
+void usbhid_report(void);
+/** true: every changed report of a non-boot interface (a pad) printed as it
+ * comes, to work out a pad's layout ("padlog" command) */
+extern bool usbhid_log_reports;
+int usbhid_gamepad_slots(void);
+uint32_t usbhid_gamepad_buttons_n(int n);
+uint32_t usbhid_gamepad_id_n(int n);
+
 /**
  * Initialize USB Host HID driver
  * Call this during system initialization

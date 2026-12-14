@@ -12,7 +12,7 @@ from .paths import BOARDS_JSON, DOCS, DRIVERS, EXAMPLES, PLATFORM, SDK
 server = MCPServer(
     "frank-docs",
     instructions=(
-        "Knowledge of the FRANK RP2350 boards and frank-sdk: pins, clocks, drivers, the console "
+        "Knowledge of the RP2040/RP2350 boards and MURR: pins, clocks, drivers, the console "
         "protocol, examples and the gotchas the fleet learned the hard way. Ask `board` before "
         "touching any pin, and `gotchas` before debugging video, PSRAM, flash or reboots."
     ),

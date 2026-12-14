@@ -4,7 +4,7 @@
  * Single PIO program shared between keyboard and mouse state machines.
  * Uses interrupt-driven streaming mode for performant, non-blocking operation.
  *
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  */
 
 #include "ps2.h"
