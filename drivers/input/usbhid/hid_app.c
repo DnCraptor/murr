@@ -110,8 +110,6 @@ static volatile int8_t gp_xinput_axes[CFG_TUH_DEVICE_MAX + 1][4];
 static uint8_t hid_daddr[CFG_TUH_HID];     /* its device; 0: none */
 static uint8_t rx_armed[CFG_TUH_HID];      /* the mount's receive request was taken */
 static uint32_t rx_rearm[CFG_TUH_HID];     /* requests made again (usbhid_task) */
-static uint32_t rx_mount_ms[CFG_TUH_HID];  /* when it was mounted */
-static uint16_t rx_kicked[CFG_TUH_HID];    /* toggles tried while it was silent */
 bool usbhid_log_reports;                   /* every new report of a non-boot interface printed */
 static uint32_t rx_count[CFG_TUH_HID];
 static uint8_t rx_last[CFG_TUH_HID][12];
@@ -957,8 +955,6 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
     bool armed = tuh_hid_receive_report(dev_addr, instance);
     if (instance < CFG_TUH_HID) {
         hid_daddr[instance] = dev_addr;
-        rx_mount_ms[instance] = to_ms_since_boot(get_absolute_time());
-        rx_kicked[instance] = 0;
         rx_armed[instance] = armed;
         rx_rearm[instance] = 0;
         rx_count[instance] = 0;
@@ -1185,39 +1181,12 @@ void tuh_hid_get_report_complete_cb(uint8_t dev_addr, uint8_t idx, uint8_t repor
 
 /* An interface with no receive request in flight (the one at mount not
  * taken, or one lost) is asked again: its reports never came otherwise. */
-/* A pad that has sent nothing since it was mounted: its request asked again
- * on the other data toggle, every RX_TOGGLE_MS, until a report comes (the
- * controller drops a wrong-toggle packet without a word: a device starting
- * on DATA1 is never heard otherwise). Pads only, by their descriptor: a
- * keyboard sends nothing until a key, and is left alone. */
-#define RX_TOGGLE_MS 500u
-extern bool hcd_rp2040_in_toggle(uint8_t dev_addr, uint8_t ep_addr) __attribute__((weak));
-
-static bool is_pad_interface(int i) {
-    if (pad_layout[i].use) return true;
-    for (uint8_t r = 0; r < hid_info[i].report_count && r < MAX_REPORT; r++)
-        if (hid_info[i].report_info[r].usage_page == HID_USAGE_PAGE_DESKTOP &&
-            (hid_info[i].report_info[r].usage == HID_USAGE_DESKTOP_GAMEPAD ||
-             hid_info[i].report_info[r].usage == HID_USAGE_DESKTOP_JOYSTICK))
-            return true;
-    return false;
-}
-
-static void rx_toggle_silent(void) {
-    if (!hcd_rp2040_in_toggle) return;
-    uint32_t now = to_ms_since_boot(get_absolute_time());
-    for (int i = 0; i < CFG_TUH_HID; i++) {
-        uint8_t d = hid_daddr[i];
-        if (!d || rx_count[i] || now - rx_mount_ms[i] < RX_TOGGLE_MS * (1u + rx_kicked[i])) continue;
-        if (tuh_hid_interface_protocol(d, (uint8_t)i) != HID_ITF_PROTOCOL_NONE || !is_pad_interface(i)) continue;
-        if (hcd_rp2040_in_toggle(d, tuh_hid_ep_in(d, (uint8_t)i)) && !rx_kicked[i])
-            printf("USB pad %04X:%04X silent: asking on the other data toggle\n", hid_info[i].vid, hid_info[i].pid);
-        if (rx_kicked[i] < 65535) rx_kicked[i]++;
-    }
-}
+/* A silent endpoint also listens on the other data toggle (hcd_rp2040.c):
+ * one lost ACK, or a pad starting on DATA1, kept a device mute for good. */
+extern void hcd_rp2040_in_listen(void) __attribute__((weak));
 
 static void rx_rearm_idle(void) {
-    rx_toggle_silent();
+    if (hcd_rp2040_in_listen) hcd_rp2040_in_listen();
     for (int i = 0; i < CFG_TUH_HID; i++) {
         uint8_t d = hid_daddr[i];
         if (d && tuh_hid_mounted(d, (uint8_t)i) && tuh_hid_receive_ready(d, (uint8_t)i) &&
@@ -1351,10 +1320,9 @@ void usbhid_report(void) {
             printf(" [id %u page %u usage %u]", hid_info[i].report_info[r].report_id,
                    hid_info[i].report_info[r].usage_page, hid_info[i].report_info[r].usage);
         uint8_t d = hid_daddr[i];
-        printf("; dev %u, protocol %u, ep 0x%02X, armed at mount %u, asked again %lu, in flight %u, toggles tried %u",
+        printf("; dev %u, protocol %u, ep 0x%02X, armed at mount %u, asked again %lu, in flight %u",
                d, d ? tuh_hid_interface_protocol(d, (uint8_t)i) : 0, d ? tuh_hid_ep_in(d, (uint8_t)i) : 0,
-               rx_armed[i], (unsigned long)rx_rearm[i], d ? !tuh_hid_receive_ready(d, (uint8_t)i) : 0,
-               rx_kicked[i]);
+               rx_armed[i], (unsigned long)rx_rearm[i], d ? !tuh_hid_receive_ready(d, (uint8_t)i) : 0);
         printf("; layout %s; pad %u; %lu received, last:", pad_layout[i].use ? "yes" : "no", gp_is_pad[i],
                (unsigned long)rx_count[i]);
         for (int b = 0; b < rx_len[i]; b++) printf(" %02X", rx_last[i][b]);

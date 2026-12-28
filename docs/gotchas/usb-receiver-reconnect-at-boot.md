@@ -6,4 +6,6 @@
 
 **Fix.** Poll the USB host without pause (tuh_task every few hundred microseconds) for 3 s after boot before the main loop starts. Faster polling inside the loop alone did not help.
 
+**See also.** A device or a hub that stays mute with no error can also be a lost ACK: [usb-lost-ack-toggle.md](usb-lost-ack-toggle.md). The driver now recovers from that by itself; whether it was part of this case was not tested, so keep the 3 s.
+
 **Found in:** frank-dev's player (UF2s made on the board), FRANK PGA (2026-12-08).

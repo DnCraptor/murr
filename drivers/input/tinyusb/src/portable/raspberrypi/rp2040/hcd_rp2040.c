@@ -73,6 +73,11 @@
 static hw_endpoint_t  ep_pool[USB_MAX_ENDPOINTS];
 static hw_endpoint_t *epx = &ep_pool[0]; // current active endpoint
 
+/* frank-sdk, hcd_rp2040_in_listen(): when each was armed last, on the other toggle now, packets heard there */
+static uint32_t in_armed_us[USB_MAX_ENDPOINTS];
+static bool     in_other[USB_MAX_ENDPOINTS];
+static uint32_t in_healed;
+
 // EP0 max packet size per device address. EPX is shared across all devices so
 // its max_packet_size can become stale when switching between devices with
 // different EP0 sizes (e.g. low-speed MPS=8 vs full-speed MPS=64).
@@ -891,6 +896,9 @@ bool hcd_edpt_xfer(uint8_t rhport, uint8_t dev_addr, uint8_t ep_addr, uint8_t *b
     // Note: Interrupt is single buffered only
     io_rw_32 *ep_reg  = dpram_int_ep_ctrl(ep->interrupt_num);
     io_rw_32 *buf_reg = dpram_int_ep_buffer_ctrl(ep->interrupt_num);
+    if (in_other[ep - ep_pool]) in_healed++;   /* (the last packet came on the other toggle) */
+    in_other[ep - ep_pool]    = false;
+    in_armed_us[ep - ep_pool] = time_us_32();
     rp2usb_xfer_start(ep, ep_reg, buf_reg, buffer, NULL, buflen);
     // Re-enable polling in case it was cleared by hcd_edpt_abort_xfer.
     // Always set unconditionally; suppress only applies to EPX transactions.
@@ -988,8 +996,8 @@ bool hcd_edpt_clear_stall(uint8_t rhport, uint8_t dev_addr, uint8_t ep_addr) {
 /* frank-sdk: the endpoints in use and their interrupt slots as the
  * hardware has them (the "keys" command) */
 void hcd_rp2040_dump(void) {
-  printf("usb host errors: data sequence %lu, timeout %lu, stall %lu\n", (unsigned long)err_seq,
-         (unsigned long)err_timeout, (unsigned long)err_stall);
+  printf("usb host errors: data sequence %lu, timeout %lu, stall %lu; toggles put right %lu\n", (unsigned long)err_seq,
+         (unsigned long)err_timeout, (unsigned long)err_stall, (unsigned long)in_healed);
   printf("usb host: int_ep_ctrl 0x%08lx, sie_status 0x%08lx, buf_status 0x%08lx\n",
          (unsigned long)usb_hw->int_ep_ctrl, (unsigned long)usb_hw->sie_status, (unsigned long)usb_hw->buf_status);
   for (uint i = 0; i < TU_ARRAY_SIZE(ep_pool); i++) {
@@ -1010,24 +1018,50 @@ void hcd_rp2040_dump(void) {
 
 
 
-/* frank-sdk: an interrupt IN's pending request asked again on the other
- * data toggle. A device that starts on DATA1 (0F0D:00C1, a Switch-style pad
- * clone) is otherwise never heard: the controller drops every packet of the
- * wrong toggle without a word, where a PC host loses one and resyncs. */
-bool hcd_rp2040_in_toggle(uint8_t dev_addr, uint8_t ep_addr) {
-  hw_endpoint_t *ep = edpt_find(dev_addr, ep_addr);
-  if (!ep || !ep->interrupt_num || tu_edpt_dir(ep_addr) != TUSB_DIR_IN || ep->state != EPSTATE_ACTIVE) return false;
+/* frank-sdk: an interrupt IN endpoint's armed buffer put on the other data
+ * toggle. The controller drops a packet of the wrong toggle without a word and
+ * without the ACK the USB specification asks for, so one ACK that a device did
+ * not hear leaves it repeating the same packet for ever: a keyboard mounted and
+ * mute, a hub whose ports change unseen. (So does a device that starts on DATA1:
+ * 0F0D:00C1, a Switch-style pad clone.) false: a packet has just come, left alone. */
+static bool in_toggle(hw_endpoint_t *ep) {
+  bool done = false;
   rp2usb_critical_enter();
   io_rw_32 *buf_reg = dpram_int_ep_buffer_ctrl(ep->interrupt_num);
-  const uint32_t pid = (*buf_reg & USB_BUF_CTRL_DATA1_PID) ? 0u : 1u;   /* the other one */
-  const uint32_t v = (*buf_reg & ~(uint32_t)(USB_BUF_CTRL_AVAIL | USB_BUF_CTRL_DATA1_PID)) |
-                     (pid ? USB_BUF_CTRL_DATA1_PID : 0u);
-  *buf_reg = v;
-  busy_wait_at_least_cycles(12);
-  *buf_reg = v | USB_BUF_CTRL_AVAIL;
-  ep->next_pid = (uint8_t)(pid ^ 1u);
+  const uint32_t was = *buf_reg;
+  if (ep->state == EPSTATE_ACTIVE && (was & USB_BUF_CTRL_AVAIL)) {
+    *buf_reg = was & ~(uint32_t)USB_BUF_CTRL_AVAIL;
+    busy_wait_us_32(30);   /* a packet on its way in is let finish */
+    if (!(*buf_reg & USB_BUF_CTRL_FULL) && !(usb_hw->buf_status & TU_BIT(ep->interrupt_num * 2u))) {
+      const uint32_t v = (was & ~(uint32_t)USB_BUF_CTRL_AVAIL) ^ USB_BUF_CTRL_DATA1_PID;
+      *buf_reg = v;
+      busy_wait_at_least_cycles(12);
+      *buf_reg = v | USB_BUF_CTRL_AVAIL;
+      ep->next_pid = (v & USB_BUF_CTRL_DATA1_PID) ? 0u : 1u;
+      done = true;
+    }
+  }
   rp2usb_critical_exit();
-  return true;
+  return done;
+}
+
+/* Often, from the task that runs tuh_task(): an endpoint silent for 200 ms
+ * listens on the other toggle for two of its polls, then goes back. What a
+ * stuck device repeats is heard there, and the toggles agree again. */
+void hcd_rp2040_in_listen(void) {
+  for (uint i = 0; i < TU_ARRAY_SIZE(ep_pool); i++) {
+    hw_endpoint_t *ep = &ep_pool[i];
+    if (!ep->max_packet_size || !ep->interrupt_num || tu_edpt_dir(ep->ep_addr) != TUSB_DIR_IN ||
+        ep->state != EPSTATE_ACTIVE) continue;
+    const uint32_t poll_ms = ((*dpram_int_ep_ctrl(ep->interrupt_num) >> EP_CTRL_HOST_INTERRUPT_INTERVAL_LSB) & 0x3ffu) + 1u;
+    const uint32_t look = (2u * poll_ms + 4u) * 1000u;
+    const uint32_t calm = look > 200000u ? look : 200000u;
+    if (time_us_32() - in_armed_us[i] < (in_other[i] ? look : calm)) continue;
+    if (in_toggle(ep)) {
+      in_other[i] = !in_other[i];
+      in_armed_us[i] = time_us_32();
+    }
+  }
 }
 
 #endif

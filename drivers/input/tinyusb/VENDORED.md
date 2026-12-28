@@ -17,3 +17,9 @@ What the patches give frank-sdk:
 - `portable/raspberrypi/rp2040/rp2040_usb.c`: a stale AVAILABLE in host mode
   is disarmed, not a panic
 - `class/hid/hid_host.c`: GET_REPORT completes with the length received
+
+frank-sdk's own: grep "frank-sdk":
+- `portable/raspberrypi/rp2040/hcd_rp2040.c`: `hcd_rp2040_in_listen()`: a
+  silent interrupt IN endpoint also listens on the other data toggle
+  (docs/gotchas/usb-lost-ack-toggle.md); `hcd_rp2040_dump()`: the endpoints as
+  the hardware has them
