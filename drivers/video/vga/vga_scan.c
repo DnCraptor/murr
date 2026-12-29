@@ -615,11 +615,15 @@ static void VGA_O2 __not_in_flash_func(render)(uint8_t *d, uint32_t y) {
                 else d32[o] = d32[o + 1] = p, d32[o + 2] = d32[o + 3] = q;
             }
         }
-        if (FMT(FRANK_PX_RGB444) && ln.fmt == FRANK_PX_RGB444 && xs == 1 && !(f & (FRANK_LINE_DIM | FRANK_LINE_DIM2))) {
+        if (FMT(FRANK_PX_RGB444) && ln.fmt == FRANK_PX_RGB444 && !(f & (FRANK_LINE_DIM | FRANK_LINE_DIM2))) {
             const uint16_t *src = (const uint16_t *)ln.px + s;
             const uint32_t *const pw = m->t.pwm;
-            for (; i < cnt; i++) d32[i] = pw[src[i] & 0xfff];
-            o = i;
+            if (xs == 1) {
+                for (; i < cnt; i++) d32[i] = pw[src[i] & 0xfff];
+                o = i;
+            } else {
+                for (; o + 2 <= n && i < cnt; i++, o += 2) d32[o] = d32[o + 1] = pw[src[i] & 0xfff];
+            }
         }
         for (; i < cnt; i++) {
             const uint32_t v = src_px(&ln, s + i);
@@ -641,9 +645,9 @@ static void VGA_O2 __not_in_flash_func(render)(uint8_t *d, uint32_t y) {
     }
 #endif
 #if FRANK_VGA_SCAN_PWM
-    /* PWM palette lines at x1.5, x3 and x4: a pixel at a time below, an 800
-     * pixel line takes longer than it lasts (frank-ecat). The loop below does
-     * the few pixels left at the end. */
+    /* PWM lines: palettes at x1.5, x3 and x4, RGB444 at x1.5: a pixel at a
+     * time below, an 800 pixel line takes longer than it lasts (frank-ecat).
+     * The loop below does the few pixels left at the end. */
     if (wide && palette && colour == FRANK_VGA_PWM && k == 0 && xs > 2 && FMT(FRANK_PX_PAL8) && ln.fmt == FRANK_PX_PAL8) {
         uint32_t *d32 = (uint32_t *)(d + x0 * 4);
         const uint32_t *const lw = m->l.lutw;
@@ -671,6 +675,16 @@ static void VGA_O2 __not_in_flash_func(render)(uint8_t *d, uint32_t y) {
             if (two == 3) d32[0] = p, d32[1] = p, d32[2] = q;
             else if (two == 6) d32[0] = p, d32[1] = p, d32[2] = p, d32[3] = q, d32[4] = q, d32[5] = q;
             else d32[0] = p, d32[1] = p, d32[2] = p, d32[3] = p, d32[4] = q, d32[5] = q, d32[6] = q, d32[7] = q;
+        }
+    }
+    if (wide && colour == FRANK_VGA_PWM && k == 0 && (FRANK_VGA_SCALES & 16) && xs == FRANK_XSCALE_3_2
+        && FMT(FRANK_PX_RGB444) && ln.fmt == FRANK_PX_RGB444 && !(f & (FRANK_LINE_DIM | FRANK_LINE_DIM2))) {
+        uint32_t *d32 = (uint32_t *)(d + x0 * 4);
+        const uint32_t *const pw = m->t.pwm;
+        const uint16_t *src = (const uint16_t *)ln.px + s;
+        for (; o + 3 <= n && avail >= 2; o += 3, s += 2, avail -= 2, d32 += 3, src += 2) {
+            const uint32_t a = pw[src[0] & 0xfff], b = pw[src[1] & 0xfff];
+            d32[0] = a, d32[1] = a, d32[2] = b;
         }
     }
 #endif
