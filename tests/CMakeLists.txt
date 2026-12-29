@@ -36,6 +36,12 @@ target_include_directories(vkeys_test PRIVATE ${FRANK_SDK_DIR}/drivers/input/inc
 target_compile_options(vkeys_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME vkeys COMMAND vkeys_test)
 
+# a PS/2 mouse's bytes to packets (drivers/input/ps2/ps2_mouse_rx.h)
+add_executable(ps2_mouse_test ps2_mouse_test.c)
+target_include_directories(ps2_mouse_test PRIVATE ${FRANK_SDK_DIR}/drivers/input/ps2)
+target_compile_options(ps2_mouse_test PRIVATE -Wall -Wextra -Werror)
+add_test(NAME ps2_mouse COMMAND ps2_mouse_test)
+
 # VGA's PWM sub-samples (drivers/video/vga/vga_pwm.h, pico-speccy's test)
 add_executable(vga_pwm_test vga_pwm_test.c)
 target_include_directories(vga_pwm_test PRIVATE ${FRANK_SDK_DIR}/drivers/video/vga)

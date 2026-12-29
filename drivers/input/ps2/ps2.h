@@ -69,7 +69,8 @@ bool ps2_mouse_pio_init(PIO pio, uint mouse_clk);
 bool ps2_mouse_init_device(void);
 
 /**
- * Poll for mouse data. Call this frequently from main loop.
+ * Call this from the main loop: puts the receiver right after a glitch on the
+ * clock line. The data come by interrupt, however rarely it is called.
  */
 void ps2_mouse_poll(void);
 
@@ -78,7 +79,7 @@ void ps2_mouse_poll(void);
  *
  * @param dx      Output: X movement since last call
  * @param dy      Output: Y movement since last call
- * @param wheel   Output: Wheel movement since last call
+ * @param wheel   Output: Wheel movement since last call (towards the user is +)
  * @param buttons Output: Current button state
  * @return true if there was any movement
  */
