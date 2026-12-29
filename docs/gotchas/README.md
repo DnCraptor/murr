@@ -28,6 +28,7 @@ One lesson each: symptom, cause, fix, where it was found. Served by the frank-do
 - [No allocation in an interrupt handler](heap-lock-interrupts.md)
 - [Run tuh_task from the main loop, bounded](usb-host-task-guard.md)
 - [One lost ACK mutes a USB device for good: listen on the other data toggle](usb-lost-ack-toggle.md)
+- [The mouse goes the wrong way up and down: dy has up as +](mouse-up-is-plus.md)
 - [A Logitech receiver drops off once at power-on: keep polling USB for 3 s](usb-receiver-reconnect-at-boot.md)
 - [Keep a few KB of SRAM heap free](sram-heap-margin.md)
 - [The same frame 10 s apart is a frozen board](frozen-frame.md)
