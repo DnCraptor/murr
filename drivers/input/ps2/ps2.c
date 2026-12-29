@@ -223,6 +223,10 @@ static bool mouse_send_byte(uint8_t data) {
     // 3. Release clock - device will start clocking
     mouse_clk_release();
 
+    // It takes the pull-up a while to get the line up. Looked at before that, it
+    // would pass for the device's first clock, and the byte be off by one bit
+    if (!mouse_wait_clk(true, 1000)) goto fail;
+
     // 4. Wait for device to pull clock low
     if (!mouse_wait_clk(false, 15000)) {
         mouse_data_release();
