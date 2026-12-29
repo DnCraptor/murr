@@ -312,7 +312,7 @@ bool frank_input_mouse(int *dx, int *dy, int *wheel, uint8_t *buttons) {
     if (ps2_mouse_get_state(&px, &py, &pw, &pb)) {
         x += px;
         y += py;
-        w += pw;
+        w -= pw;   /* PS/2 counts towards the user as +, USB and SDL away from them */
         any = true;
     }
     b |= pb;

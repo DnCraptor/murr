@@ -79,7 +79,8 @@ bool frank_input_key(frank_key_t *ev);
  * a key held while the keyboard enumerated counts) or PS/2. After
  * frank_input_poll(). */
 bool frank_input_key_held(uint8_t key);
-/* Mouse motion since the last call (dy: up is +, unlike USB and SDL), the wheel, the buttons held now (bit 0
+/* Mouse motion since the last call (dy: up is +, unlike USB and SDL), the wheel
+ * (away from the user is +, from every mouse), the buttons held now (bit 0
  * left, 1 right, 2 middle; also when the mouse did not move: a click, a drag
  * held still). False when nothing moved and no button changed. */
 bool frank_input_mouse(int *dx, int *dy, int *wheel, uint8_t *buttons);
