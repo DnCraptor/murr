@@ -9,6 +9,7 @@
 
 #include "ps2.h"
 #include "ps2.pio.h"
+#include "ps2_mouse_rx.h"
 
 #include <pico/stdlib.h>
 #include <hardware/gpio.h>
@@ -55,23 +56,16 @@ static uint mouse_clk_pin = 0;
 static uint mouse_data_pin = 0;
 static bool mouse_pio_initialized = false;
 
-// Mouse device state
+// Mouse device state. The interrupt handler puts the packets together and adds
+// them up, so nothing gets lost however late the main loop comes.
 static ps2_mouse_state_t mouse_state = {0};
-static uint8_t mouse_packet[4];
-static uint8_t mouse_packet_idx = 0;
-static uint8_t mouse_packet_size = 3;
-
-// Ring buffer for interrupt-driven reception
-#define MOUSE_RX_BUFFER_SIZE 128
-static volatile uint8_t mouse_rx_buffer[MOUSE_RX_BUFFER_SIZE];
-static volatile uint8_t mouse_rx_head = 0;  // ISR writes here
-static volatile uint8_t mouse_rx_tail = 0;  // Main loop reads from here
+static ps2_mouse_rx_t mouse_rx;
+static volatile uint32_t mouse_rx_count = 0;    // bytes, damaged ones too
 static volatile bool mouse_streaming = false;
 
 // Error counters
 static uint32_t mouse_frame_errors = 0;
 static uint32_t mouse_parity_errors = 0;
-static uint32_t mouse_sync_errors = 0;
 
 //=============================================================================
 // PIO Helpers
@@ -94,29 +88,23 @@ static void pio_sm_restart_rx(PIO pio, uint sm) {
 // Mouse PIO Interrupt Handler
 //=============================================================================
 
+static void mouse_process_packet(const uint8_t *packet);
+
 static void mouse_pio_irq_handler(void) {
-    // Read all available frames from PIO FIFO into ring buffer
+    // Several bytes are waiting: the interrupt comes late (they were off, say,
+    // for a flash write), and the time since the last byte is no pause
+    if (pio_sm_get_rx_fifo_level(ps2_pio, mouse_sm) > 1) mouse_rx.last_us = time_us_32();
+
     while (!pio_sm_is_rx_fifo_empty(ps2_pio, mouse_sm)) {
         uint32_t raw = pio_sm_get(ps2_pio, mouse_sm);
 
-        // Skip all-zero frames (noise/glitch)
-        if (raw == 0) continue;
-
-        // Decode frame
+        // Decode frame: a damaged byte is negative, and still one of a packet's
         int result = ps2_rx_decode_frame(raw);
-        if (result >= 0) {
-            // Valid byte - add to ring buffer
-            uint8_t next_head = (mouse_rx_head + 1) % MOUSE_RX_BUFFER_SIZE;
-            if (next_head != mouse_rx_tail) {  // Not full
-                mouse_rx_buffer[mouse_rx_head] = (uint8_t)result;
-                mouse_rx_head = next_head;
-            }
-            // If buffer full, drop the byte (better than blocking ISR)
-        } else {
-            // Track errors but don't block
-            if (result == -1) mouse_frame_errors++;
-            else mouse_parity_errors++;
-        }
+        if (result == -1) mouse_frame_errors++;
+        else if (result < 0) mouse_parity_errors++;
+
+        mouse_rx_count++;
+        if (ps2_mouse_rx(&mouse_rx, result, time_us_32())) mouse_process_packet(mouse_rx.packet);
     }
 }
 
@@ -138,21 +126,6 @@ static void mouse_disable_irq(void) {
     // Disable interrupt
     irq_set_enabled(irq_num, false);
     pio_set_irqn_source_enabled(ps2_pio, 1, pis_sm0_rx_fifo_not_empty + mouse_sm, false);
-}
-
-// Get byte from ring buffer (non-blocking, called from main loop)
-static int mouse_rx_get_byte(void) {
-    if (mouse_rx_head == mouse_rx_tail) {
-        return -1;  // Buffer empty
-    }
-    uint8_t data = mouse_rx_buffer[mouse_rx_tail];
-    mouse_rx_tail = (mouse_rx_tail + 1) % MOUSE_RX_BUFFER_SIZE;
-    return data;
-}
-
-// Check how many bytes available in ring buffer
-static uint8_t mouse_rx_available(void) {
-    return (mouse_rx_head - mouse_rx_tail + MOUSE_RX_BUFFER_SIZE) % MOUSE_RX_BUFFER_SIZE;
 }
 
 //=============================================================================
@@ -378,19 +351,12 @@ static bool mouse_send_command_param(uint8_t cmd, uint8_t param) {
 // Mouse Packet Processing
 //=============================================================================
 
-// Track when button was last pressed/released for timeout
-static uint32_t mouse_button_press_time = 0;
-static uint8_t mouse_last_buttons = 0;
-static uint32_t mouse_valid_packet_count = 0;
+// From the interrupt handler
+static void mouse_process_packet(const uint8_t *packet) {
+    uint8_t status = packet[0];
 
-static void mouse_process_packet(void) {
-    uint8_t status = mouse_packet[0];
-
-    // Validate sync bit (bit 3 must be 1)
-    if (!(status & 0x08)) {
-        mouse_sync_errors++;
-        return;
-    }
+    // The buttons held now, also when the movement is no good
+    mouse_state.buttons = status & 0x07;
 
     // Skip on overflow - data is unreliable
     if (status & 0xC0) {
@@ -398,8 +364,8 @@ static void mouse_process_packet(void) {
     }
 
     // Get raw movement bytes
-    uint8_t x_raw = mouse_packet[1];
-    uint8_t y_raw = mouse_packet[2];
+    uint8_t x_raw = packet[1];
+    uint8_t y_raw = packet[2];
 
     // Sign bits from status byte (9th bit for 9-bit two's complement)
     bool x_neg = (status & 0x10) != 0;
@@ -414,27 +380,6 @@ static void mouse_process_packet(void) {
     if (x_neg && x_raw < 32) dx = -16;
     if (y_neg && y_raw < 32) dy = -16;
 
-    // Track valid packets for debugging
-    mouse_valid_packet_count++;
-
-    // Extract button state from packet
-    uint8_t new_buttons = status & 0x07;
-
-    // Debug: Log button state changes
-    if (new_buttons != mouse_last_buttons) {
-        printf("PS2: Button state changed: 0x%02X -> 0x%02X (packet #%lu, status=0x%02X)\n",
-               mouse_last_buttons, new_buttons, mouse_valid_packet_count, status);
-        mouse_last_buttons = new_buttons;
-
-        // Track when buttons are pressed for timeout detection
-        if (new_buttons != 0) {
-            mouse_button_press_time = time_us_32();
-        }
-    }
-
-    // Update button state
-    mouse_state.buttons = new_buttons;
-
     // Accumulate deltas with overflow protection (clamp to int16_t range)
     int32_t new_dx = (int32_t)mouse_state.delta_x + dx;
     int32_t new_dy = (int32_t)mouse_state.delta_y + dy;
@@ -446,8 +391,8 @@ static void mouse_process_packet(void) {
     mouse_state.delta_y = (int16_t)new_dy;
 
     // Wheel (IntelliMouse)
-    if (mouse_packet_size == 4) {
-        int8_t wheel = (int8_t)(mouse_packet[3] & 0x0F);
+    if (mouse_rx.id >= 3) {
+        int8_t wheel = (int8_t)(packet[3] & 0x0F);
         if (wheel & 0x08) wheel |= 0xF0;
         mouse_state.wheel += wheel;
     }
@@ -469,7 +414,7 @@ static bool mouse_enable_intellimouse(void) {
     printf("Mouse: Device ID after magic: 0x%02X\n", id);
 
     if (id == 0x03 || id == 0x04) {
-        mouse_packet_size = 4;
+        mouse_rx.id = (uint8_t)id;
         mouse_state.has_wheel = 1;
         return true;
     }
@@ -525,10 +470,6 @@ static bool mouse_reset_and_init(void) {
         printf("Mouse: Enable stream failed\n");
         return false;
     }
-
-    // Clear ring buffer before enabling interrupt reception
-    mouse_rx_head = 0;
-    mouse_rx_tail = 0;
 
     // NOW enable PIO interrupt for non-blocking reception of mouse data
     mouse_enable_irq();
@@ -641,11 +582,9 @@ bool ps2_mouse_init_device(void) {
     }
 
     memset(&mouse_state, 0, sizeof(mouse_state));
-    mouse_packet_idx = 0;
-    mouse_packet_size = 3;
+    memset(&mouse_rx, 0, sizeof(mouse_rx));
     mouse_frame_errors = 0;
     mouse_parity_errors = 0;
-    mouse_sync_errors = 0;
 
     sleep_ms(100);
 
@@ -674,37 +613,29 @@ bool ps2_mouse_init_device(void) {
 }
 
 void ps2_mouse_poll(void) {
-    // Process bytes from the interrupt-filled ring buffer
-    // Limit processing to prevent runaway loops
-    int bytes_processed = 0;
-    const int MAX_BYTES_PER_POLL = 32;  // Max ~8 packets per poll
+    // A glitch on the clock line is a bit too many: the PIO program then waits
+    // inside a byte while the mouse is silent, and every byte after that would
+    // be off by a bit. Between bytes it waits in its first two instructions;
+    // anywhere else for 5 ms, when a byte takes 1, and it starts again.
+    static bool inside;
+    static uint32_t since, count;
 
-    while (mouse_rx_available() > 0 && bytes_processed < MAX_BYTES_PER_POLL) {
-        int data = mouse_rx_get_byte();
-        if (data < 0) break;
-        bytes_processed++;
+    if (!mouse_streaming) return;
 
-        // If we're starting a new packet, validate sync bit
-        if (mouse_packet_idx == 0) {
-            // Byte 0 must have bit 3 set (sync bit)
-            if (!(data & 0x08)) {
-                mouse_sync_errors++;
-                // If too many sync errors, reset packet state
-                if (mouse_sync_errors > 100) {
-                    mouse_sync_errors = 0;
-                    mouse_packet_idx = 0;
-                }
-                continue;  // Skip this byte, try next as potential packet start
-            }
-        }
-
-        mouse_packet[mouse_packet_idx++] = (uint8_t)data;
-
-        // Process complete packet
-        if (mouse_packet_idx >= mouse_packet_size) {
-            mouse_process_packet();
-            mouse_packet_idx = 0;
-        }
+    uint32_t now = time_us_32();
+    if (pio_sm_get_pc(ps2_pio, mouse_sm) < ps2_program_offset + 2 || mouse_rx_count != count) {
+        inside = false;
+        count = mouse_rx_count;
+    } else if (!inside) {
+        inside = true;
+        since = now;
+    } else if (now - since > 5000) {
+        inside = false;
+        mouse_disable_irq();
+        pio_sm_restart_rx(ps2_pio, mouse_sm);
+        mouse_rx.n = 0;
+        mouse_frame_errors++;
+        mouse_enable_irq();
     }
 }
 
@@ -712,27 +643,10 @@ bool ps2_mouse_get_state(int16_t *dx, int16_t *dy, int8_t *wheel, uint8_t *butto
     // PS/2 may be skipped at boot (Olimex RP2350pc has no port)
     if (!mouse_state.initialized) return false;
 
-    // Process any pending data from the ring buffer
-    ps2_mouse_poll();
-
     // Disable only the mouse PIO interrupt (not all interrupts)
     // This avoids blocking HDMI and audio
     uint irq_num = (ps2_pio == pio0) ? PIO0_IRQ_1 : PIO1_IRQ_1;
     irq_set_enabled(irq_num, false);
-
-    // FAILSAFE: If button has been pressed for > 150ms without release,
-    // force it to released state (handles stuck button bug)
-    // Normal clicks are < 150ms, so this provides quick response
-    if (mouse_state.buttons != 0 && mouse_button_press_time != 0) {
-        uint32_t button_held_us = time_us_32() - mouse_button_press_time;
-        if (button_held_us > 150000) {  // 150ms timeout
-            printf("PS2: FAILSAFE - Button stuck for %lu ms, forcing release\n",
-                   button_held_us / 1000);
-            mouse_state.buttons = 0;
-            mouse_last_buttons = 0;
-            mouse_button_press_time = 0;
-        }
-    }
 
     bool has_data = (mouse_state.delta_x != 0 ||
                      mouse_state.delta_y != 0 ||
@@ -764,7 +678,7 @@ bool ps2_mouse_has_wheel(void) {
 void ps2_mouse_get_errors(uint32_t *frame_err, uint32_t *parity_err, uint32_t *sync_err) {
     if (frame_err) *frame_err = mouse_frame_errors;
     if (parity_err) *parity_err = mouse_parity_errors;
-    if (sync_err) *sync_err = mouse_sync_errors;
+    if (sync_err) *sync_err = mouse_rx.sync_errors;
 }
 
 //=============================================================================
